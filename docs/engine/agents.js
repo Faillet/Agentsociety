@@ -40,3 +40,44 @@ export const EXTRA = [
 ];
 // bonus de métier : action → clé
 export const JOB_BONUS = { fermier: 'wheat', fermière: 'wheat', boulanger: 'bakery', 'pêcheuse': 'fish', 'bûcheron': 'wood', forgeronne: 'forge', aubergiste: 'tavern', marchand: 'trade', 'prêtre': 'church', 'ménestrelle': 'mood', tisserande: 'mood', 'maçon': 'stone', herboriste: 'berries', chasseur: 'berries' };
+
+// Personnalités chiffrées (0..1) : elles pilotent les réactions, les amitiés et les disputes.
+// soc = sociabilité, temper = caractère explosif, greed = cupidité, pious = foi, lazy = paresse, glut = gourmandise, brave = courage, humor = gaieté
+export const PROFILE = {
+  Aldric: { soc: .25, temper: .65, greed: .35, pious: .3, lazy: .05, glut: .5, brave: .6, humor: .2, speech: 'bourru, phrases courtes', quirk: 'ressasse les terres qu\'on lui a prises', likes: ['travailleur'], dislikes: ['marchand'] },
+  'Maëlle': { soc: .9, temper: .3, greed: .3, pious: .3, lazy: .2, glut: .4, brave: .6, humor: .85, speech: 'enjouée, pose des questions', quirk: 'veut tout explorer', likes: ['curieux'], dislikes: [] },
+  Gaspard: { soc: .3, temper: .75, greed: .3, pious: .4, lazy: .15, glut: .8, brave: .35, humor: .15, speech: 'grincheux, pointilleux', quirk: 'critique le pain des autres', likes: ['perfectionniste'], dislikes: ['paresseux'] },
+  Isaure: { soc: .3, temper: .15, greed: .15, pious: .5, lazy: .25, glut: .3, brave: .4, humor: .4, speech: 'douce, peu de mots', quirk: 'regarde l\'eau en silence', likes: ['calme'], dislikes: ['impulsif'] },
+  Bran: { soc: .8, temper: .7, greed: .3, pious: .15, lazy: .2, glut: .75, brave: .85, humor: .85, speech: 'tonitruant, blagueur', quirk: 'chante faux en travaillant', likes: ['blagueur'], dislikes: ['fier'] },
+  Hildegarde: { soc: .35, temper: .8, greed: .3, pious: .3, lazy: .05, glut: .4, brave: .8, humor: .2, speech: 'sec, autoritaire', quirk: 'inspecte le travail des autres', likes: ['exigeant'], dislikes: ['impulsif'] },
+  Odon: { soc: .95, temper: .2, greed: .55, pious: .35, lazy: .35, glut: .8, brave: .35, humor: .8, speech: 'chaleureux, curieux des autres', quirk: 'note les confidences', likes: ['jovial'], dislikes: [] },
+  Thibaut: { soc: .65, temper: .4, greed: .9, pious: .1, lazy: .35, glut: .5, brave: .3, humor: .55, speech: 'enjôleur, parle d\'affaires', quirk: 'compte tout en pièces', likes: ['ambitieux'], dislikes: ['têtu'] },
+  'Frère Anselme': { soc: .6, temper: .1, greed: .05, pious: 1, lazy: .3, glut: .3, brave: .5, humor: .5, speech: 'posé, cite des proverbes', quirk: 'bénit les chantiers', likes: ['serein'], dislikes: ['blasphème'] },
+  Perrine: { soc: 1, temper: .35, greed: .25, pious: .3, lazy: .4, glut: .55, brave: .4, humor: 1, speech: 'rieuse, fredonne, taquine', quirk: 'fait des rimes', likes: ['romantique'], dislikes: ['grincheux'] },
+  'Élise': { soc: .5, temper: .2, greed: .2, pious: .5, lazy: .1, glut: .3, brave: .35, humor: .45, speech: 'timide et polie', quirk: 'tricote partout', likes: ['douce'], dislikes: [] },
+  Roland: { soc: .15, temper: .45, greed: .25, pious: .2, lazy: .1, glut: .4, brave: .7, humor: .1, speech: 'laconique', quirk: 'évalue chaque mur du regard', likes: ['précis'], dislikes: [] },
+  Sidonie: { soc: .4, temper: .25, greed: .45, pious: .3, lazy: .25, glut: .2, brave: .3, humor: .35, speech: 'mystérieuse, murmure', quirk: 'ramasse des herbes', likes: ['intuitive'], dislikes: [] },
+  Garin: { soc: .2, temper: .55, greed: .35, pious: .15, lazy: .15, glut: .6, brave: .95, humor: .35, speech: 'franc et direct', quirk: 'guette les lisières', likes: ['franc'], dislikes: ['marchand'] },
+  Mireille: { soc: .75, temper: .5, greed: .5, pious: .2, lazy: .5, glut: .7, brave: .3, humor: .7, speech: 'commère, tout est une histoire', quirk: 'colporte des ragots', likes: ['bavarde'], dislikes: ['discret'] },
+  Tancrède: { soc: .55, temper: .35, greed: .2, pious: .6, lazy: .2, glut: .4, brave: .6, humor: .5, speech: 'noble déchu, grandes phrases', quirk: 'parle de son blason', likes: ['fier'], dislikes: [] },
+  Noémie: { soc: .7, temper: .3, greed: .25, pious: .4, lazy: .2, glut: .3, brave: .5, humor: .75, speech: 'vive, enthousiaste', quirk: 'invente des jeux', likes: ['joyeuse'], dislikes: [] },
+  Ysengrin: { soc: .1, temper: .6, greed: .5, pious: .1, lazy: .6, glut: .5, brave: .5, humor: .2, speech: 'sarcastique', quirk: 'ricane dans son coin', likes: [], dislikes: ['joyeuse'] },
+};
+EXTRA.push(
+  { name: 'Mireille', age: 39, job: 'cuisinière', color: '#d88a5a', hair: '#5a3a2a', traits: ['commère', 'généreuse', 'bruyante'], bio: "Elle sait tout sur tout le monde avant même d'arriver.", ambition: "Tenir la meilleure table de la vallée.", secret: "Elle a inventé la moitié de ses histoires.", rumor: "ment sur son passé", rel: {} },
+  { name: 'Tancrède', age: 50, job: 'ancien chevalier', color: '#8a9ab8', hair: '#8a8a8a', traits: ['fier', 'loyal', 'maladroit au travail'], bio: "Un noble ruiné qui n'a jamais tenu une pelle de sa vie.", ambition: "Retrouver son honneur en protégeant le village.", secret: "Son titre est faux.", rumor: "n'est pas vraiment noble", rel: {} },
+  { name: 'Noémie', age: 19, job: 'bergère', color: '#e8c86a', hair: '#c88a3a', traits: ['vive', 'rêveuse', 'têtue'], bio: "Elle a quitté sa ferme sans prévenir personne.", ambition: "Voir la mer un jour.", secret: "Elle est recherchée par sa famille.", rumor: "a fugué", rel: {} },
+  { name: 'Ysengrin', age: 42, job: 'colporteur', color: '#5a5a4a', hair: '#1a1a1a', traits: ['sarcastique', 'débrouillard', 'solitaire'], bio: "Il vend de tout et ne croit en rien.", ambition: "Amasser assez pour ne plus jamais dépendre de personne.", secret: "Il revend des objets volés.", rumor: "écoule des objets volés", rel: {} },
+);
+Object.assign(JOB_BONUS, { cuisinière: 'tavern', 'ancien chevalier': 'stone', 'bergère': 'berries', colporteur: 'trade' });
+// affinité naturelle de deux colons (-1..1), stable : tempérament, humour, foi, goûts, plus un « feeling » propre au couple
+export function compat(a, b) {
+  const p = a.p || PROFILE[a.name], q = b.p || PROFILE[b.name]; if (!p || !q) return 0;
+  let h = 0; for (const ch of [a.name, b.name].sort().join('|')) h = (h * 31 + ch.charCodeAt(0)) % 1000; const feel = (h / 1000 - 0.5) * 0.8;
+  let c = 0.25 - Math.abs(p.temper - q.temper) * 0.5 - Math.max(0, p.temper + q.temper - 1.2) * 0.6 + (1 - Math.abs(p.humor - q.humor)) * 0.2 + (p.pious > .7 && q.pious < .2 ? -0.3 : 0) + (p.soc > .6 && q.soc > .6 ? 0.2 : 0) - Math.abs(p.greed - q.greed) * 0.15 + feel;
+  const tagsOf = (x) => x.traits.map((t) => t.toLowerCase());
+  if ((p.likes || []).some((t) => tagsOf(b).some((u) => u.includes(t))) || (p.dislikes || []).includes(b.job)) c += ((p.likes || []).some((t) => tagsOf(b).some((u) => u.includes(t))) ? 0.25 : -0.3);
+  if ((q.likes || []).some((t) => tagsOf(a).some((u) => u.includes(t)))) c += 0.2;
+  if ((p.dislikes || []).some((t) => tagsOf(b).some((u) => u.includes(t))) ) c -= 0.25;
+  return Math.max(-1, Math.min(1, c));
+}

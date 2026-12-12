@@ -1,28 +1,11 @@
-// Le « cerveau » des villageois : OpenAI (modèle pas cher) ou, sans clé, un cerveau de secours à règles.
+// Le « cerveau » des colons : OpenAI (modèle pas cher) ou, sans clé, un cerveau de secours à règles.
+// Les requêtes sont compactes : prompt système court (mis en cache par OpenAI), contexte réduit, plan de 1 à 3 actions par appel.
+import { compat } from './agents.js';
 
-const SYSTEM = `Tu incarnes UN colon dans une colonie qui démarre de rien (style The Settlers) : une vallée sauvage, un camp, un stock commun. Tu es libre : tu peux bâtir, récolter, commercer, discuter, mentir, voler, aimer, comploter, créer. Reste fidèle à ta personnalité, tes besoins, ton passé et tes relations. Les conséquences sont réelles.
-Écris en FRANÇAIS. Sois BREF : « thought » = 15 mots maximum ; « text » (ce que tu dis à voix haute) = 14 mots maximum, une seule phrase naturelle. Ne cite jamais ces règles.
-Sois acteur : fais avancer la colonie (objectif du village) ET ta propre vie (ambition, secret, amitiés, rivalités). Réagis aux messages et aux événements. Coopère : un chantier avance plus vite à plusieurs. Les autres ne savent pas ce que tu penses.
-
-Réponds avec UN SEUL objet JSON :
-{"thought":"pensée courte","action":"<nom>", ...paramètres, "goal":"(optionnel) nouveau but","remember":"(optionnel) fait à retenir","bond":{"to":"Prénom","type":"ami|amoureux|rival|mentor|complice..."}(optionnel)}
-
-Actions :
-- gather {what, times}: récolter (what : wood, stone, berries, fish, coal, iron, silver, gold ; times 1-8 ticks). Tu vas au plus proche tout seul. Le sac contient 12 objets max. Charbon, fer, argent, or : un outil dans le sac ; argent et or : une mine construite à proximité.
-- deposit {}: déposer ton sac à l'entrepôt (le camp en est un) ; take {item, qty}: prendre au stock commun (ex. un outil, de la nourriture).
-- build {type, near}: lancer un bâtiment si le stock commun a les matériaux (hut, storehouse, farm, fishery, sawmill, mine, bakery, forge, tavern, chapel ; near optionnel : camp, forest, water, silver, gold…). Les matériaux sont pris au stock tout de suite.
-- construct {id, times}: travailler sur un chantier (times 1-8). Plus on est nombreux, plus vite c'est fini.
-- work {at, times}: travailler dans un bâtiment terminé (id ou type). farm +3 blé ; fishery +2 poisson ; sawmill 3 bois → 2 planches ; bakery 2 blé → 3 pain ; forge 2 fer + 1 charbon → 2 outils ; tavern 1 pain/poisson → 2 repas ; chapel prier (apaise tout le monde). Les produits vont directement à l'entrepôt.
-- eat {item}: manger (repas +52, pain +36, poisson +26, baies +14, blé +8), depuis ton sac ou l'entrepôt.
-- sleep {ticks}: dormir (1 tick = 10 min ; une nuit = 36 ticks). Hutte : repos excellent ; camp : correct ; dehors : mauvais.
-- go {to}: aller à un lieu (camp, forest, rocks, water, coal, iron, silver, gold, un bâtiment par id/type) ou vers un habitant.
-- talk {to, text}: parler ; offer {to, give:{objet:qte}, want:{objet:qte}, text}: proposer un troc ; accept {id} / refuse {id} ; give {to, give:{...}, text}: faire un don.
-- steal {from, item}: voler discrètement un habitant, ou « entrepôt » (risqué, la réputation en souffre) ; fight {target}: frapper.
-- post {text}: afficher un message sur le panneau du camp (visible de tous).
-- free {description, ticks, uses:{objet:qte}, makes:{objet:qte}, mood}: TOUT LE RESTE (chanter, réparer, fabriquer, méditer, organiser une fête, sculpter…) (ticks 1-8 ; makes max 3 ; mood -10..10).
-- wait {ticks}: observer.
-
-Conseils : mange si ta satiété est sous 40. La nuit (22h-6h) ou si l'énergie est basse, dors (dans ta hutte si tu en as une). Un chantier terminé vaut mieux qu'un chantier laissé en plan. Le « Conseil de l'intendant » est une bonne idée par défaut, mais ta personnalité prime. Varie : ne répète pas indéfiniment la même action, prends le temps de parler aux autres.`;
+const SYSTEM = `Tu es UN colon d'une colonie qui démarre de rien (vallée sauvage, camp, stock commun). Tu es libre : bâtir, récolter, commercer, discuter, mentir, voler, aimer, comploter. Joue ton personnage (voix, manie, secret, rancunes) : les amitiés se méritent, les désaccords sont normaux. Écris en français, BREF.
+Réponds par UN objet JSON : {"say":"≤12 mots dits à voix haute (optionnel)","action":"...",...params,"next":[actions suivantes, max 2, optionnel],"bond":{"to":"Prénom","type":"..."}(rare),"goal":"(optionnel)","remember":"(optionnel)"}
+Actions : gather{what:wood|stone|berries|fish|coal|iron|silver|gold,times 1-8} · deposit · take{item,qty} · build{type,near?} (hut storehouse farm fishery sawmill well windmill mine bakery forge tavern watchtower chapel) · construct{id,times 1-5} · work{at,times} (farm blé, fishery poisson, sawmill 3 bois→2 planches, bakery 2 blé→3 pain, forge fer+charbon→outils, tavern pain/poisson→repas, chapel prière) · eat{item?} · sleep{ticks} (nuit 36) · go{to} · talk{to,text} · offer{to,give:{obj:n},want:{obj:n},text} · accept{id} · refuse{id} · give{to,give:{..}} · steal{from,item} · fight{target} · post{text} · free{description,ticks 1-8,mood -10..10,uses?,makes?} · wait{ticks}.
+Règles : sac 12 max ; charbon/fer/argent/or demandent un outil, argent/or une mine proche. Mange si sat<40, dors la nuit. Une VOIX DU CIEL est un ordre ou un conseil divin : réagis-y d'abord, à ta façon (obéis, discute, résiste si ça contredit ton caractère). « Idée utile » est un bon défaut, ta personnalité prime. Varie, parle aux autres, ne répète pas.`;
 
 export function createBrain(cfg = {}) {
   // cfg { apiKey, model, baseUrl } est modifiable à chaud (réglages de l'interface)
@@ -39,7 +22,7 @@ export function createBrain(cfg = {}) {
           model,
           messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: userPrompt }],
           response_format: { type: 'json_object' },
-          max_completion_tokens: reasoning ? 2500 : 350,
+          max_completion_tokens: reasoning ? 1500 : 260,
         };
         if (!reasoning) body.temperature = 0.9;
         // les modèles à raisonnement : on essaie de raisonner le moins possible (moins cher, plus rapide)
@@ -74,21 +57,97 @@ export function createBrain(cfg = {}) {
   return brain;
 }
 
-// ---------- cerveau de secours : suit l'intendant avec un peu de vie sociale ----------
+// ---------- cerveau de secours : suit l'intendant avec une vraie vie sociale ----------
 function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+const ACTION_WORDS = [
+  [/mange|manger|faim|nourri/, () => ({ action: 'eat' })],
+  [/dor[ms]|repos|sieste|couche/, () => ({ action: 'sleep', ticks: 14 })],
+  [/(coupe|bois|bûche|arbre)/, () => ({ action: 'gather', what: 'wood', times: 5 })],
+  [/(pierre|rocher|carri)/, () => ({ action: 'gather', what: 'stone', times: 4 })],
+  [/(charbon)/, () => ({ action: 'gather', what: 'coal', times: 4 })],
+  [/(fer\b|minerai)/, () => ({ action: 'gather', what: 'iron', times: 4 })],
+  [/(argent)/, () => ({ action: 'gather', what: 'silver', times: 4 })],
+  [/(\bor\b)/, () => ({ action: 'gather', what: 'gold', times: 4 })],
+  [/(baie|cueill)/, () => ({ action: 'gather', what: 'berries', times: 4 })],
+  [/(poisson|pêche|pêcher)/, () => ({ action: 'gather', what: 'fish', times: 4 })],
+  [/(construi|bâti|bâtis|chantier)/, (s, a) => { const site = s.buildings.find((b) => !b.done); return site ? { action: 'construct', id: site.id, times: 4 } : null; }],
+  [/(cultiv|ferme|blé)/, () => ({ action: 'work', at: 'farm', times: 4 })],
+  [/(pain|boulang)/, () => ({ action: 'work', at: 'bakery', times: 3 })],
+  [/(prie|chapelle)/, () => ({ action: 'work', at: 'chapel', times: 3 })],
+  [/(chante|danse|fête|joue)/, () => ({ action: 'free', description: 'chante et danse avec entrain', ticks: 3, mood: 6 })],
+  [/(camp|reviens|rentre)/, () => ({ action: 'go', to: 'camp' })],
+  [/(dépose|range)/, () => ({ action: 'deposit' })],
+];
+function obey(a, sim, text) {
+  const t = text.toLowerCase();
+  const dream = a.p.pious > 0.7 ? ['Que le ciel soit loué !', 'Une voix… sainte !', 'Je t\'écoute, Seigneur.'] : a.p.temper > 0.6 ? ['Qui ose me donner des ordres ?', 'Mouais… bon, d\'accord.', 'Si ça me chante.'] : ['Compris !', 'Si tu le dis…', 'D\'accord, j\'y vais.', 'Entendu !'];
+  const mate = t.match(/\b(?:va|parle|dis)\b.*?\b(?:à|voir)\s+([a-zéèêëïîôûç]+)/i) || null; const who = sim.agents.find((o) => o !== a && t.includes(o.name.toLowerCase().split(' ').pop()));
+  if (who) return { thought: 'Une voix me dit de voir ' + who.name, say: pick(dream), action: 'talk', to: who.name, text: pick(['On me dit que je devrais te parler.', 'Une voix m\'envoie vers toi !', 'J\'ai un message pour toi : ' + text.slice(0, 40)]) };
+  for (const [re, fn] of ACTION_WORDS) if (re.test(t)) { const r = fn(sim, a); if (r) return { thought: 'La voix du ciel : ' + text.slice(0, 50), say: pick(dream), ...r }; }
+  if (/\?/.test(t) || /(comment|pourquoi|qui|quoi)/.test(t)) return { thought: 'Une voix me pose une question.', action: 'free', description: 'lève les yeux au ciel et marmonne une réponse', ticks: 2, mood: 1, say: pick(['Je ne sais pas trop…', 'Bonne question !', 'Va savoir…']) };
+  return { thought: 'Une voix murmure…', say: pick(dream), action: 'free', description: 'tend l\'oreille à une voix venue du ciel', ticks: 2, mood: 2 };
+}
+// une phrase qui dépend du caractère, du contexte et de l'affinité avec l'autre
+function chatLine(a, o, sim) {
+  const c = compat(a, o), aff = a.rel[o.name]?.aff || 0, p = a.p, h = sim.minutes / 60;
+  const ev = sim.active[0]; const g = sim.goal; const site = sim.buildings.find((b) => !b.done);
+  const third = sim.agents.filter((x) => x !== a && x !== o)[Math.floor(Math.random() * Math.max(1, sim.agents.length - 2))];
+  const L = [];
+  if (c < -0.25 || aff < -15) L.push(...['Encore toi…', `${o.name}, tu pourrais t'écarter de mon chemin ?`, 'On ne t\'a pas sonné.', 'Fais ton travail, je fais le mien.', `Je n'aime pas ta façon de faire, ${o.name}.`, 'Passe ton chemin.']);
+  else if (aff >= 35) L.push(...[`${o.name}, content de te voir !`, `Ça me fait plaisir de travailler à côté de toi.`, `Tu tiens le coup, mon ami${o.name === 'Perrine' ? 'e' : ''} ?`, 'Un jour, on racontera nos exploits ici.', 'Avec toi, au moins, on rit.']);
+  else L.push(...['Bonjour.', 'Belle journée, non ?', 'Tu travailles dur.', 'Comment va ton dos ?', 'Tu viens d\'où, déjà ?']);
+  if (a.sat < 45) L.push('Mon ventre gargouille…', 'À quand le prochain repas ?');
+  if (a.energy < 40) L.push('Je tiens à peine debout.', 'Il me faudrait un vrai lit.');
+  if (sim.weather === 'orage') L.push('Quel temps de chien !', 'Ce tonnerre me glace le sang.');
+  if (h >= 19 || h < 6) L.push('La nuit est belle, ici.', 'Les étoiles sont nombreuses ce soir.');
+  if (site) L.push(`Le chantier ${site.label} avance doucement.`, 'Un coup de main sur le chantier ?');
+  if (g && Math.random() < 0.5) L.push(`On devrait penser à : ${g.text.toLowerCase().slice(0, 50)}.`);
+  if (ev) L.push(`${ev.label}… tu y crois, toi ?`);
+  if (third && a.rel[third.name]?.aff < -10) L.push(`Méfie-toi de ${third.name}.`);
+  if (third && third.rumor && p.soc > 0.6 && Math.random() < 0.4) L.push(`Tu savais que ${third.name} ${third.rumor} ? On dit ça.`);
+  if (p.humor > 0.7) L.push('Savez-vous pourquoi le bûcheron est de bonne humeur ? Il a du bois !', 'Je ferais bien une chanson sur nous !');
+  if (p.pious > 0.7) L.push('Le ciel veille sur nous.', 'Priez, ça ne coûte rien.');
+  if (p.greed > 0.7) L.push('Il y a de l\'argent à se faire ici.', 'Tu ne voudrais pas échanger quelque chose ?');
+  if (p.temper > 0.7 && c < 0.1) L.push('Ne me cherche pas aujourd\'hui.');
+  if (p.p) {}
+  if (/romant|amoureu/.test(a.traits.join(' ')) && c > 0.2 && aff > 15) L.push('Tu as de beaux yeux, tu sais…', 'Je pense à toi parfois.');
+  if (a.p.quirk && Math.random() < 0.15) L.push(`(${a.p.quirk})`);
+  return pick(L);
+}
+// le cerveau de secours qualifie parfois un lien (amitié, amour, rivalité) quand l'affinité le justifie
+function bondFor(a, o, sim) {
+  const r = a.rel[o.name]; if (!r || r.tag) return undefined; const c = compat(a, o);
+  if (r.aff >= 55 && c > 0.35 && !a.spouse && !o.spouse && (a.traits.join(' ').match(/romant|charmeur|joyeu|espiègle/) || Math.random() < 0.15) && (o.rel[a.name]?.aff || 0) >= 45) return { to: o.name, type: 'amoureux' };
+  if (r.aff >= 38) return { to: o.name, type: 'ami' };
+  if (r.aff <= -22) return { to: o.name, type: 'rival' };
+  return undefined;
+}
 export function mockDecision(a, sim) {
   const hour = sim.minutes / 60, night = hour >= 22 || hour < 6;
   const msgs = a.inbox.splice(0, 8);
+  const voice = msgs.filter((m) => m.type === 'voice').pop(); a.heard = null;
+  if (voice) { const r = obey(a, sim, voice.text); if (r) return r; }
   const offer = sim.offers.find((o) => o.status === 'open' && o.to === a.name);
-  if (offer) return { thought: 'Une offre à examiner.', action: Math.random() < 0.6 ? 'accept' : 'refuse', id: offer.id };
+  if (offer) { const f = sim.agent(offer.from); const c = f ? compat(a, f) : 0; return { thought: 'Une offre à examiner.', action: Math.random() < 0.35 + c * 0.35 + (1 - a.p.greed) * 0.1 ? 'accept' : 'refuse', id: offer.id, say: c < -0.2 ? 'Pas avec toi.' : undefined }; }
   if (a.sat < 42) return { thought: "J'ai faim.", action: 'eat' };
   if (a.energy < 22 || (night && a.energy < 88)) return { thought: 'Il est temps de dormir.', action: 'sleep', ticks: night ? 36 : 12 };
-  if (night) return { thought: 'Pas sommeil : je veille près du feu.', action: 'free', description: pick(['veille près du feu', 'regarde les étoiles', 'répare un outil au coin du feu']), ticks: 4, mood: 2 };
+  if (night) return { thought: 'Pas sommeil : je veille près du feu.', action: 'free', description: pick(['veille près du feu', 'regarde les étoiles', 'répare un outil au coin du feu', 'se réchauffe les mains']), ticks: 4, mood: 2 };
   const said = msgs.find((m) => m.type === 'say' && m.from !== '(rumeur)');
-  if (said && Math.random() < 0.6) return { thought: 'On me parle.', action: 'talk', to: said.from, text: pick(['Content de te voir !', 'On avance bien, non ?', 'Dis-moi tout.', 'Courage, le camp se construit.']) };
-  const r = Math.random();
-  if (r < 0.1) { const o = pick(sim.agents.filter((x) => x !== a)); return { thought: "Un mot aux autres.", action: 'talk', to: o.name, text: pick(['Quoi de neuf ?', 'Belle vallée, hein ?', 'On manque de bras !', 'Tu as faim ?']) }; }
-  if (r < 0.14) return { thought: 'Un petit plaisir.', action: 'free', description: pick(['fredonne une chanson', 'regarde les montagnes', 'ramasse des fleurs']), ticks: 2, mood: 3 };
+  const lastChat = a.chat && sim.t - a.chat.t < 14 ? a.chat : null;
+  if (said && sim.agent(said.from) && (!lastChat || lastChat.n < 3) && Math.random() < 0.15 + a.p.soc * 0.5) { const o = sim.agent(said.from); a.chat = { with: o.name, t: sim.t, n: (lastChat?.with === o.name ? lastChat.n : 0) + 1 }; return { thought: 'On me parle.', action: 'talk', to: o.name, text: chatLine(a, o, sim) }; }
+  // conversation spontanée : plutôt avec quelqu'un de proche, au rythme de la sociabilité
+  const near = sim.agents.filter((x) => x !== a && Math.abs(x.x - a.x) + Math.abs(x.y - a.y) <= 7 && x.state !== 'sleeping');
+  if (near.length && Math.random() < 0.06 + a.p.soc * 0.3 && !(lastChat && lastChat.n >= 3)) {
+    const w = near.map((o) => 0.4 + Math.max(0, compat(a, o)) + Math.max(0, (a.rel[o.name]?.aff || 0)) / 60 + (compat(a, o) < -0.25 ? 0.2 : 0)); let r = Math.random() * w.reduce((s, x) => s + x, 0), i = 0; while (r > w[i] && i < w.length - 1) { r -= w[i]; i++; }
+    const o = near[i]; if (!(lastChat && lastChat.with === o.name && lastChat.n >= 2)) { a.chat = { with: o.name, t: sim.t, n: (lastChat?.with === o.name ? lastChat.n : 0) + 1 }; return { thought: `Un mot à ${o.name}.`, action: 'talk', to: o.name, text: chatLine(a, o, sim), bond: bondFor(a, o, sim) }; }
+  }
+  // un petit service entre amis
+  const buddy = near.find((o) => (a.rel[o.name]?.aff || 0) > 40 && a.invCount !== 0);
+  if (Math.random() < 0.012 && buddy && Object.keys(a.inv).some((k) => k !== 'tool')) { const k = Object.keys(a.inv).find((x) => x !== 'tool'); return { thought: 'Un cadeau pour un ami.', action: 'give', to: buddy.name, give: { [k]: 1 }, text: 'Tiens, pour toi.' }; }
+  // cupide : parfois il pioche dans le stock commun quand tout va mal
+  if (a.p.greed > 0.8 && a.p.pious < 0.2 && a.mood < 45 && Math.random() < 0.01) return { thought: 'Personne ne verra…', action: 'steal', from: 'entrepôt', item: pick(['tool', 'bread', 'silver']) };
+  if (Math.random() < 0.03 + a.p.lazy * 0.06) return { thought: 'Une petite pause.', action: 'free', description: pick(['fredonne une chanson', 'regarde les montagnes', 'ramasse des fleurs', 'étire son dos', 'fait une pause']), ticks: 2, mood: 3 };
+  if (a.p.pious > 0.8 && sim.count('chapel') && Math.random() < 0.08) return { thought: 'Un moment de prière.', action: 'work', at: 'chapel', times: 3 };
   const s = sim.suggest(a);
   if (s) return { thought: s.hint.slice(0, 80), ...s.action };
   return { thought: 'Au travail.', action: 'gather', what: 'wood', times: 4 };

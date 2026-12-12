@@ -14,13 +14,16 @@ et n'est envoyée qu'à api.openai.com. Sans clé, un cerveau de secours à règ
 - En local : `npm start` puis http://localhost:3000.
 - `npm run check` simule 3 jours sans API et affiche un rapport.
 
+## Ce qui vit dans la colonie
+- Personnalités chiffrées (sociabilité, caractère, cupidité, foi, paresse, gourmandise, courage, humour), voix et manies propres : les amitiés se méritent, les disputes arrivent, l'amour peut mener à un mariage à la chapelle.
+- 13 bâtiments (puits, moulin, tour de guet…), 20 objectifs, maladies, loups, caravanes, ménestrel, fêtes.
+- Requêtes LLM compactes : réflexes locaux (manger, dormir, déposer) sans appel, plans de 1 à 3 actions par appel, prompt court.
+
 ## Caméra
 Un doigt / glisser : déplacer. Pincer : zoomer. Deux doigts qui tournent (ou clic droit / Maj + glisser) : pivoter. Molette : zoom. Toucher un colon : le suivre et ouvrir sa fiche.
 
 ## Mode dieu (onglet Colonie et fiche d'un colon)
-Beau temps / orage, événements (tempête, fête, caravane, loups, mauvaise récolte, récolte miraculeuse, rumeur),
-don de ressources, miracle (bâtiment qui surgit), finir les chantiers, faire venir un colon, soigner, téléporter
-un colon, lui souffler une idée.
+Parler à un colon (il s'interrompt et répond), lui donner un ordre, le soigner, le bénir, le téléporter ; foudre, forêt qui repousse, don du ciel, miracle, banquet, orage/beau temps, événements, finir ou raser un chantier. Chaque pouvoir a un effet visible sur la carte.
 
 ## Code
 - `docs/engine/` : carte (`mapgen.js`), données (`defs.js`), colons (`agents.js`), règles (`sim.js`), cerveau LLM (`brain.js`).

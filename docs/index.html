@@ -15,7 +15,7 @@
     <div id="clock" class="clock">Jour 1 · 06:00</div>
     <div class="controls">
       <button id="btnPause" title="Pause / reprise">⏸</button>
-      <button id="btnSettings" title="Réglages (clé OpenAI)">⚙</button>
+      <button id="btnSettings" title="Réglages (clé OpenAI)">⚙</button><button id="btnGoals" title="Objectifs">🎯</button><button id="btnHelp" title="Aide">?</button>
       <span id="speeds"></span>
     </div>
     <div class="stats" id="stats"></div>
@@ -24,7 +24,7 @@
   <main>
     <nav id="tabs"><button data-t="list" class="on">Habitants</button><button data-t="detail">Fiche</button><button data-t="log">Journal</button><button data-t="links">Liens</button><button data-t="market">Colonie</button></nav>
     <section id="left">
-      <div id="stage"><canvas id="map"></canvas><div id="ov"></div><div id="hud"><div id="res"></div><div id="goal"></div></div><div id="load">Les colons débarquent…</div><div id="toasts"></div><div id="zoom"><button id="zin">+</button><button id="zout">−</button><button id="zfit" title="Tout voir">⤢</button></div></div>
+      <div id="stage"><canvas id="map"></canvas><div id="ov"></div><div id="hud"><div id="res"></div><div id="goal"></div></div><canvas id="mini" width="132" height="92"></canvas><div id="banner"></div><div id="armed" hidden></div><div id="sel" hidden></div><div id="load">Les colons débarquent…</div><div id="toasts"></div><div id="zoom"><button id="zin">+</button><button id="zout">−</button><button id="zfit" title="Tout voir">⤢</button></div></div>
       <div id="logwrap">
         <div class="logbar">
           <b>Chronique du village</b>
@@ -41,6 +41,14 @@
           </aside>
   </main>
 </div>
+<div id="goalsM" class="modal" hidden><div class="card"><h2>🎯 Objectifs de la colonie</h2><div id="goalsList"></div><div class="btns"><button id="goalsClose" class="on">Fermer</button></div></div></div>
+<div id="helpM" class="modal" hidden><div class="card"><h2>⚜ Bienvenue, Seigneur du ciel</h2>
+<p>Dix colons débarquent sans rien. Ils décident seuls : couper du bois, bâtir, cultiver, commercer, discuter, se disputer, s'aimer… À toi de les observer — et d'intervenir.</p>
+<ul class="help"><li><b>Toucher un colon</b> : sa fiche, ses pensées, et un champ pour <b>lui parler</b> (il t'entend et réagit).</li>
+<li><b>Toucher un bâtiment ou une ressource</b> (arbre, rocher, filon) : infos, et ordres directs.</li>
+<li><b>Onglet Colonie</b> : objectifs, mode dieu (foudre, don du ciel, miracle, banquet, orage, bénédiction…).</li>
+<li>Un doigt : déplacer · pincer : zoomer · deux doigts qui tournent : pivoter.</li></ul>
+<div class="btns"><button id="helpClose" class="on">C'est parti</button></div></div></div>
 <div id="settings" class="modal" hidden>
   <div class="card">
     <h2>⚜ Réglages</h2>

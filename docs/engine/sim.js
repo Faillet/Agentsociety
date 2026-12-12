@@ -1,6 +1,6 @@
 // Moteur de la colonie : dix colons arrivent au camp sans rien. Ils récoltent, construisent, produisent, vivent ensemble.
 import { generate, T, W, H, CAMP } from './mapgen.js';
-import { SEEDS, EXTRA, JOB_BONUS } from './agents.js';
+import { SEEDS, EXTRA, JOB_BONUS, PROFILE, compat } from './agents.js';
 import { ITEM, FOOD, NODE_ITEM, NEEDS_TOOL, BUILD, GOALS, EVENTS, WORK_LABEL } from './defs.js';
 export { EVENTS };
 
@@ -17,7 +17,7 @@ const COMPASS = (dx, dy) => { const a = Math.atan2(dy, dx) * 180 / Math.PI; retu
 const walkType = (t) => t === T.GRASS || t === T.SAND || t === T.DIRT || t === T.SHALLOW;
 const buildType = (t) => t === T.GRASS || t === T.SAND || t === T.DIRT;
 
-const def0 = (t) => BUILD[t].label.toLowerCase() + 's';
+const def0 = (t) => BUILD[t].label.toLowerCase() + (/[sx]$/.test(BUILD[t].label) ? '' : 's');
 export class Sim {
   constructor({ brain, maxConcurrent = 4, maxCalls = 2000, saved = null }) {
     this.map = generate();
@@ -27,11 +27,13 @@ export class Sim {
       const { nodeState, ...rest } = saved; Object.assign(this, rest);
       nodeState.forEach(([amt, regrow], i) => { this.map.nodes[i].amt = amt; this.map.nodes[i].regrow = regrow; });
     } else this.fresh();
-    for (const a of this.agents) { a.thinking = false; if (a.act && a.act.type === 'think') a.act = null; a.path ||= []; }
+    this.weddings ||= 0; this.fxq = []; this.pairDay ||= {};
+    for (const a of this.agents) { a.p ||= { ...(PROFILE[a.name] || { soc: .5, temper: .4, greed: .3, pious: .3, lazy: .3, glut: .5, brave: .5, humor: .5 }) }; a.steps = []; a.queue ||= []; a.sick ||= 0; a.thinking = false; if (a.act && a.act.type === 'think') a.act = null; a.path ||= []; }
     this.rebuildGrid();
   }
 
   fresh() {
+    this.weddings = 0; this.fxq = []; this.pairDay = {};
     this.t = 36; this.nextId = 1; this.events = []; this.offers = []; this.active = []; this.weather = 'clair';
     this.stats = { calls: 0, tokensIn: 0, tokensOut: 0, errors: 0, fallbacks: 0 };
     this.dayStats = { talks: 0, trades: 0, crimes: 0, fights: 0, gifts: 0, built: 0 };
@@ -50,9 +52,13 @@ export class Sim {
     return { name: s.name, age: s.age, job: s.job, color: s.color, hair: s.hair, traits: s.traits, bio: s.bio, ambition: s.ambition, secret: s.secret, rumor: s.rumor,
       x: p.x, y: p.y, fx: 0, fy: 1, sat: rint(65, 90), energy: rint(70, 100), health: 100, mood: 60, rep: 0, skill: {}, inv: {}, home: null,
       goal: s.ambition, thought: '', bubble: '', bubbleUntil: 0, state: 'idle', act: null, path: [], pending: null, nextDecide: this.t + i % 4, collapsed: 0,
-      inbox: [], memory: [], rel: JSON.parse(JSON.stringify(s.rel || {})), lastResult: '', thinking: false, wake: false };
+      inbox: [], memory: [], rel: JSON.parse(JSON.stringify(s.rel || {})), lastResult: '', thinking: false, wake: false,
+      p: { ...(PROFILE[s.name] || { soc: .5, temper: .4, greed: .3, pious: .3, lazy: .3, glut: .5, brave: .5, humor: .5 }) }, steps: [], queue: [], sick: 0, chat: null, born: this.t };
   }
 
+  fx(type, x, y, extra = {}) { this.fxq.push({ type, x, y, ...extra }); if (this.fxq.length > 40) this.fxq.shift(); }
+  drainFx() { const q = this.fxq; this.fxq = []; return q; }
+  avgMood() { return this.agents.reduce((s, a) => s + a.mood, 0) / Math.max(1, this.agents.length); }
   // ---------- utilitaires ----------
   get day() { return Math.floor(this.t / TICKS_PER_DAY) + 1; }
   get minutes() { return (this.t % TICKS_PER_DAY) * 10; }
@@ -65,7 +71,7 @@ export class Sim {
   repLabel(r) { return r >= 20 ? 'respecté' : r <= -40 ? 'mal famé' : r <= -15 ? 'suspect' : ''; }
   hasEvent(type) { return this.active.some((e) => e.type === type); }
   bumpRel(a, b, d) { for (const [x, y] of [[a, b], [b, a]]) { const r = (x.rel[y.name] ||= { aff: 0 }); r.aff = clamp(Math.round((r.aff + d) * 10) / 10, -100, 100); } }
-  relLabel(v) { return v >= 40 ? 'très proche' : v >= 15 ? 'ami' : v > -15 ? 'connaissance' : v > -40 ? 'méfiant' : 'ennemi'; }
+  relLabel(v) { return v >= 60 ? 'très proche' : v >= 35 ? 'ami' : v >= 15 ? 'sympathie' : v > -15 ? 'connaissance' : v > -40 ? 'méfiant' : 'ennemi'; }
   say(a, text, ms) { a.bubble = trimText(text, 120); a.bubbleUntil = this.t + (ms || Math.max(10, Math.ceil(a.bubble.length / 5))); }
   count(type) { return this.buildings.filter((b) => b.type === type && b.done).length; }
   invCount(a) { return Object.values(a.inv).reduce((s, v) => s + v, 0) - (a.inv.tool || 0); }
@@ -144,15 +150,26 @@ export class Sim {
     const d = this.day;
     const mood = Math.round(this.agents.reduce((s, a) => s + a.mood, 0) / this.agents.length);
     this.log(`📜 Jour ${d - 1} : ${this.agents.length} habitants, ${this.buildings.filter((b) => b.done && b.type !== 'camp').length} bâtiments, humeur moyenne ${mood}/100, vivres ${this.foodStock()}.`, 'chronicle', true);
-    this.dayStats = { talks: 0, trades: 0, crimes: 0, fights: 0, gifts: 0, built: 0 };
-    if (d >= 3 && this.extra.length && this.agents.length < 14 && this.beds() > this.agents.length && this.foodStock() >= 12) this.summon();
-    if (d >= 2 && Math.random() < 0.55) { const pool = ['storm', 'wolf', 'festival', 'harvest', 'blight', 'rumor', ...(this.count('storehouse') ? ['caravan'] : [])]; this.startEvent(pool[rint(0, pool.length - 1)]); }
+    this.dayStats = { talks: 0, trades: 0, crimes: 0, fights: 0, gifts: 0, built: 0, disputes: 0 }; this.pairDay = {};
+    for (const a of this.agents) for (const r of Object.values(a.rel)) if (!r.tag) r.aff = Math.round(r.aff * 0.985 * 10) / 10; // sans entretien, les liens s'effacent
+    this.marriages();
+    if (d >= 3 && this.extra.length && this.agents.length < 18 && this.beds() > this.agents.length && this.foodStock() >= 14 && Math.random() < 0.7) this.summon();
+    if (d >= 2 && Math.random() < 0.6) { const pool = ['storm', 'wolf', 'festival', 'harvest', 'blight', 'rumor', 'rumor', 'bard', 'sickness', ...(this.count('storehouse') ? ['caravan'] : [])]; this.startEvent(pool[rint(0, pool.length - 1)]); }
+  }
+  marriages() {
+    const chapel = this.buildings.find((b) => b.done && b.type === 'chapel'); if (!chapel) return;
+    for (const a of this.agents) for (const [n, r] of Object.entries(a.rel)) {
+      const o = this.agent(n); if (!o || o.name < a.name || a.spouse || o.spouse || !/amou/i.test(r.tag || '') || r.aff < 50 || !/amou/i.test(o.rel[a.name]?.tag || '') || (o.rel[a.name]?.aff || 0) < 50) continue;
+      a.spouse = o.name; o.spouse = a.name; r.tag = 'époux'; o.rel[a.name].tag = 'époux'; this.weddings++; this.startEvent('festival');
+      this.log(`💍 ${a.name} et ${o.name} se marient à la chapelle ! Tout le village est invité.`, 'bond', true); this.fx('wedding', chapel.x + 1, chapel.y + chapel.h);
+      for (const x of this.agents) { x.mood = clamp(x.mood + 8, 0, 100); this.remember(x, `${a.name} et ${o.name} se sont mariés.`, 2); } return;
+    }
   }
   summon(name) {
-    const nm = name || this.extra[0]; const i = this.extra.indexOf(nm); if (i < 0 || this.agents.length >= 16) return null;
+    const nm = name || this.extra[0]; const i = this.extra.indexOf(nm); if (i < 0 || this.agents.length >= 18) return null;
     this.extra.splice(i, 1); const s = EXTRA.find((e) => e.name === nm);
     const a = this.makeAgent(s, this.agents.length); a.sat = 60; this.agents.push(a); this.assignHomes();
-    this.log(`🧳 ${a.name} (${a.job}) arrive au camp et demande à rejoindre la colonie !`, 'world', true);
+    this.log(`🧳 ${a.name} (${a.job}) arrive au camp et demande à rejoindre la colonie !`, 'world', true); this.fx('arrive', this.buildings[0].door.x, this.buildings[0].door.y);
     for (const o of this.agents) if (o !== a) o.inbox.push({ type: 'say', from: a.name, text: `(un(e) nouveau(elle) arrive : ${a.job})` });
     return a;
   }
@@ -162,7 +179,9 @@ export class Sim {
     const def = EVENTS[type]; if (!def || (type !== 'rumor' && this.hasEvent(type))) return false;
     if (type === 'rumor') return this.startRumor();
     if (type === 'caravan') { this.addStock('bread', 6); this.addStock('tool', 1); const g = this.stock.gold || 0, s = this.stock.silver || 0; if (g > 1) { this.addStock('gold', -(g - 1)); this.addStock('bread', 5 * (g - 1)); this.addStock('tool', 2 * (g - 1)); } if (s > 2) { this.addStock('silver', -(s - 2)); this.addStock('bread', 3 * (s - 2)); this.addStock('tool', s - 2); } }
-    if (type === 'harvest' || type === 'blight') {} if (type === 'storm') this.weather = 'orage';
+    if (type === 'storm') { this.weather = 'orage'; this.fx('lightning', this.buildings[0].door.x + 6, this.buildings[0].door.y - 4); }
+    if (type === 'sickness') { const pool = this.agents.filter((x) => !x.sick).sort(() => Math.random() - 0.5).slice(0, Math.max(2, Math.floor(this.agents.length / 4))); for (const x of pool) { x.sick = this.t + def.dur; this.remember(x, 'Tu as la fièvre.', 1); } }
+    if (type === 'festival') for (const x of this.agents) x.mood = clamp(x.mood + 6, 0, 100);
     this.active.push({ type, ...def, until: this.t + def.dur }); this.announce(`${def.icon} ${def.label} — ${def.text}`); return true;
   }
   startRumor() {
@@ -182,9 +201,13 @@ export class Sim {
   wakeFor(o) { o.wake = true; if (o.state === 'sleeping' && o.energy > 45 && o.collapsed === 0) { o.state = 'idle'; o.act = null; o.nextDecide = this.t; } else if (o.state === 'idle') o.nextDecide = this.t; }
   sleepRate(a) { const b = a.home && this.buildings.find((x) => x.id === a.home); if (b && dist(a, b.door) <= 2) return 1.6; const c = this.buildings[0]; if (dist(a, c.door) <= 4) return 1.05; return 0.6; }
   tickAgent(a) {
+    a.steps = [];
+    const well = this.buildings.find((b) => b.done && b.type === 'well'); if (well && dist(a, well.door) <= 4) { a.health = Math.min(100, a.health + 0.25); a.mood = clamp(a.mood + 0.15, 0, 100); if (a.sick && Math.random() < 0.06) { a.sick = 0; this.log(`💧 ${a.name} guérit grâce à l'eau du puits.`, 'life'); } }
+    if (this.hasEvent('bard') && dist(a, this.buildings[0].door) <= 9) a.mood = clamp(a.mood + 0.6, 0, 100);
+    if (a.sick) { if (this.t > a.sick) a.sick = 0; else { a.health = Math.max(1, a.health - 0.22); a.mood = clamp(a.mood - 0.25, 0, 100); const h = this.agents.find((x) => x.job === 'herboriste' && x !== a && dist(x, a) <= 3); if (h && Math.random() < 0.15) { a.sick = 0; this.log(`🌿 ${h.name} soigne ${a.name}.`, 'life'); this.fx('heal', a.x, a.y); } } }
     const festival = this.hasEvent('festival'); if (festival && dist(a, this.buildings[0].door) <= 5) { a.mood = clamp(a.mood + 1.3, 0, 100); }
-    a.sat = clamp(a.sat - 0.35, 0, 100);
-    if (a.state !== 'sleeping') a.energy = clamp(a.energy - 0.45, 0, 100);
+    a.sat = clamp(a.sat - 0.3 - a.p.glut * 0.1, 0, 100);
+    if (a.state !== 'sleeping') a.energy = clamp(a.energy - (a.blessed > this.t ? 0 : 0.45) - (a.p.lazy > 0.5 ? 0.08 : 0), 0, 100);
     if (a.sat <= 0) a.health -= 0.8; else if (a.sat > 30 && a.energy > 15) a.health = Math.min(100, a.health + 0.15);
     const shelter = a.home ? 8 : 0, moodTarget = 22 + 0.3 * a.sat + 0.25 * a.energy + 0.15 * a.health + shelter + Math.min(10, this.count('tavern') * 4 + this.count('chapel') * 5);
     a.mood = clamp(a.mood + (moodTarget - a.mood) * 0.03, 0, 100);
@@ -193,7 +216,7 @@ export class Sim {
     if (a.collapsed > 0) { a.collapsed--; a.energy = clamp(a.energy + 2, 0, 100); if (a.collapsed === 0) { a.state = 'idle'; a.nextDecide = this.t; } return; }
     if (a.energy <= 0 && a.state !== 'sleeping') { this.log(`${a.name} s'endort d'épuisement.`, 'life'); this.beginSleep(a, 30); return; }
     if (a.state === 'walking') {
-      for (let k = 0; k < SPEED && a.path.length; k++) { const s = a.path.shift(); a.fx = Math.sign(s.x - a.x); a.fy = Math.sign(s.y - a.y); a.x = s.x; a.y = s.y; this.wear(s.x, s.y); }
+      for (let k = 0; k < SPEED && a.path.length; k++) { const s = a.path.shift(); a.fx = Math.sign(s.x - a.x); a.fy = Math.sign(s.y - a.y); a.x = s.x; a.y = s.y; a.steps.push([s.x, s.y]); this.wear(s.x, s.y); }
       if (!a.path.length) { a.state = 'idle'; if (a.pending) { const p = a.pending; a.pending = null; this.start(a, p, true); } else a.nextDecide = this.t; }
     } else if (a.state === 'acting' || a.state === 'sleeping') {
       if (a.state === 'sleeping') { a.energy = clamp(a.energy + this.sleepRate(a), 0, 100); if (a.energy >= 100 && a.act.left > 2) a.act.left = 2; if (a.home) a.mood = clamp(a.mood + 0.1, 0, 100); }
@@ -206,13 +229,25 @@ export class Sim {
     const c = this.buildings[0].door; a.x = c.x; a.y = c.y; a.health = 35; a.sat = Math.max(a.sat, 35); a.collapsed = 30; a.state = 'sleeping'; a.act = { type: 'sleep', left: 30, label: 'inconscient' }; a.path = []; a.pending = null;
     this.log(`😵 ${a.name} s'effondre (${why}) et est ramené au camp.`, 'alert', true); this.remember(a, `Tu t'es effondré (${why}). Mange et dors mieux.`, 2);
   }
+  // réflexes : les gestes évidents se règlent sans appeler le modèle (économise des tokens)
+  reflex(a) {
+    if (a.heard || this.hasPending(a)) return null;
+    if (this.invCount(a) >= 9 && this.storages().length) return { thought: 'Mon sac est plein.', action: 'deposit' };
+    const night = this.minutes / 60 >= 22 || this.minutes / 60 < 5.5;
+    if (a.sat < 28 && (this.foodStock() > 0 || Object.keys(a.inv).some((k) => FOOD[k]))) return { thought: "J'ai trop faim.", action: 'eat' };
+    if (a.energy < 18 || (night && a.energy < 60)) return { thought: 'Je tombe de fatigue.', action: 'sleep', ticks: night ? 36 : 14 };
+    return null;
+  }
+  hasPending(a) { return a.inbox.some((m) => m.type === 'voice' || m.type === 'offer'); }
   scheduleDecisions() {
     if (this.paused) return;
     for (const a of this.agents) {
-      if (this.inflight >= this.maxConcurrent) break;
       if (a.state !== 'idle' || a.thinking || a.collapsed > 0 || this.t < a.nextDecide) continue;
+      if (a.queue.length && !a.heard) { const q = a.queue.shift(); if (!/^Impossible/.test(a.lastResult || '')) { a.thought = a.thought || ''; this.start(a, q, false); continue; } a.queue = []; }
+      const r = this.reflex(a); if (r) { a.thought = r.thought; this.start(a, r, false); continue; }
+      if (this.inflight >= this.maxConcurrent && !a.forceCall) continue;
       if (this.stats.calls >= this.maxCalls) { this.paused = true; this.log(`Limite de ${this.maxCalls} appels atteinte : simulation mise en pause.`, 'alert'); return; }
-      this.requestDecision(a);
+      a.forceCall = false; this.requestDecision(a);
     }
   }
   async requestDecision(a) {
@@ -229,8 +264,10 @@ export class Sim {
         if (decision.goal) a.goal = String(decision.goal).slice(0, 160);
         if (decision.remember) this.remember(a, String(decision.remember).slice(0, 200), 1);
         const bd = decision.bond;
-        if (bd && typeof bd === 'object') { const o = this.agent(bd.to), type = String(bd.type || '').trim().slice(0, 24); if (o && o !== a && type) { const r = (a.rel[o.name] ||= { aff: 0 }); if (r.tag !== type) { r.tag = type; this.log(`💞 ${a.name} considère désormais ${o.name} comme : ${type}.`, 'bond', true); this.remember(a, `Tu considères ${o.name} comme : ${type}.`, 1); } } }
-        this.start(a, decision, false);
+        if (bd && typeof bd === 'object') { const o = this.agent(bd.to), type = String(bd.type || '').trim().slice(0, 24); if (o && o !== a && type) { const r = (a.rel[o.name] ||= { aff: 0 }); const pos = /ami|amou|mentor|complice|prot|cousin|époux|épouse|fr[èe]re|soeur|sœur/i.test(type), neg = /rival|ennem|méfi|haï|jalou|créancier/i.test(type); const okBond = !pos && !neg ? true : pos ? r.aff >= (/amou/i.test(type) ? 45 : 28) : r.aff <= -8; if (okBond && r.tag !== type) { r.tag = type; this.log(`💞 ${a.name} considère désormais ${o.name} comme : ${type}.`, 'bond', true); this.remember(a, `Tu considères ${o.name} comme : ${type}.`, 1); } } }
+        if (decision.say && !decision.text) this.say(a, decision.say);
+        a.queue = Array.isArray(decision.next) ? decision.next.filter((q) => q && typeof q === 'object' && q.action).slice(0, 2) : [];
+        a.heard = null; this.start(a, decision, false);
       }
     } catch (e) { this.stats.errors++; this.lastError = String(e.message || e).slice(0, 200); a.nextDecide = this.t + 2; }
     finally { a.thinking = false; this.inflight--; }
@@ -253,26 +290,26 @@ export class Sim {
   }
   label(b) { return `${b.type === 'camp' ? 'Camp' : BUILD[b.type].label} #${b.id}`; }
   promptFor(a) {
-    const o = [];
-    const dir = (t) => `${t.d} cases ${COMPASS(t.node.x - a.x, t.node.y - a.y)}`;
-    o.push(`Jour ${this.day}, ${this.clock()}. Météo : ${this.weather}. ${this.active.map((e) => e.label).join(', ')}`.trim());
-    o.push(`Tu es ${a.name}, ${a.job}, ${a.age} ans. Traits : ${a.traits.join(', ')}. ${a.bio} Ambition : ${a.ambition} Secret : ${a.secret} But actuel : ${a.goal}.`);
-    o.push(`État : satiété ${Math.round(a.sat)}/100, énergie ${Math.round(a.energy)}, santé ${Math.round(a.health)}, humeur ${Math.round(a.mood)}. Lieu : ${this.placeLabel(a)}. ${a.home ? `Tu as un lit (hutte #${a.home}).` : 'Pas de lit : tu dors à la belle étoile.'}`);
-    o.push(`Tu portes : ${this.bundleText(a.inv)} (sac ${this.invCount(a)}/${CARRY}).${a.lastResult ? ' Dernier résultat : ' + a.lastResult : ''}`);
-    o.push(`Entrepôt commun : ${this.bundleText(this.stock)}.`);
-    const g = this.goal; if (g) { const need = BUILD[g.want[0]]; o.push(`Objectif du village : ${g.text}.${need ? ` ${need.label} coûte ${this.bundleText(need.cost)}${this.missingFor(g.want[0]).length ? ' ; il manque ' + this.missingFor(g.want[0]).join(', ') : ' (matériaux réunis)'}.` : ''}`); }
-    const bl = this.buildings.filter((b) => b.type !== 'camp').map((b) => `${this.label(b)} ${b.done ? 'terminé' : Math.round(b.progress / b.labor * 100) + '%'} (${dist(a, b.door)} cases)`);
-    o.push(`Bâtiments : camp#1 (${dist(a, this.buildings[0].door)} cases)${bl.length ? ', ' + bl.join(', ') : ''}.`);
-    const near = []; for (const [k, lab] of [['tree', 'arbres'], ['rock', 'pierre'], ['bush', 'baies'], ['coal', 'charbon'], ['iron', 'fer'], ['silver', 'argent'], ['gold', 'or']]) { const t = this.nearestNode(a, k); if (t) near.push(`${lab} ${dir(t)}`); } const w = this.nearestWater(a); if (w) near.push(`eau/poisson ${dir(w)}`);
-    o.push(`Ressources les plus proches : ${near.join(' ; ')}.`);
-    o.push(`Charbon/fer/argent/or : il faut un outil dans le sac (prends-en à l'entrepôt) ; argent et or exigent aussi une mine à proximité.`);
-    if (this.board.length) o.push(`Panneau d'affichage : ${this.board.slice(-4).map((n) => `${n.from} : « ${n.text} »`).join(' | ')}`);
-    o.push(`Habitants : ${this.agents.filter((x) => x !== a).map((x) => `${x.name} (${x.act?.label || x.state}, ${dist(a, x)} cases)`).join(' ; ')}.`);
-    const inbox = a.inbox.splice(0, 8); if (inbox.length) o.push(`Messages : ${inbox.map((m) => m.type === 'say' ? `${m.from} te dit « ${m.text} »` : m.type === 'heard' ? `Tu entends ${m.from} dire à ${m.to} « ${m.text} »` : m.type === 'offer' ? `OFFRE #${m.id} de ${m.from} : donne ${m.give} contre ${m.want}${m.text ? ' « ' + m.text + ' »' : ''}` : m.type === 'voice' ? `Une VOIX intérieure : « ${m.text} »` : `Annonce : ${m.text}`).join(' | ')}`);
-    const rel = Object.entries(a.rel).filter(([, r]) => Math.abs(r.aff) >= 8 || r.tag).slice(0, 6).map(([n, r]) => `${n} ${r.tag || this.relLabel(r.aff)} (${Math.round(r.aff)})`); if (rel.length) o.push(`Relations : ${rel.join(', ')}.`);
-    if (a.memory.length) o.push(`Souvenirs : ${a.memory.slice(-5).map((m) => m.text).join(' / ')}`);
-    const s = this.suggest(a); if (s) o.push(`Conseil de l'intendant (libre à toi de le suivre) : ${s.hint}`);
-    o.push('Que fais-tu maintenant ? Réponds par un objet JSON.');
+    const o = [], c = this.buildings[0], dir = (t) => `${t.d} ${COMPASS(t.node.x - a.x, t.node.y - a.y)}`;
+    o.push(`J${this.day} ${this.clock()} ${this.weather === 'orage' ? 'orage ' : ''}${this.active.map((e) => e.label).join(',')}`.trim());
+    o.push(`${a.name}, ${a.job}, ${a.age} ans. ${a.traits.join('/')}. Voix: ${a.p.speech || 'naturelle'}. Manie: ${a.p.quirk || '-'}. Ambition: ${a.ambition} Secret: ${a.secret}`);
+    o.push(`Sat ${Math.round(a.sat)} Én ${Math.round(a.energy)} Santé ${Math.round(a.health)}${a.sick ? ' (MALADE)' : ''} Humeur ${Math.round(a.mood)} | ${this.placeLabel(a)} | ${a.home ? 'lit #' + a.home : 'sans lit'} | sac ${this.bundleText(a.inv)} ${this.invCount(a)}/${CARRY}${a.lastResult ? ' | ' + a.lastResult : ''}`);
+    o.push(`Stock: ${this.bundleText(this.stock)}`);
+    const g = this.goal; if (g) { const need = BUILD[g.want[0]]; o.push(`Objectif: ${g.text}${need ? ` (${need.label} ${this.bundleText(need.cost)}${this.missingFor(g.want[0]).length ? ', manque ' + this.missingFor(g.want[0]).join(', ') : ', prêt'})` : ''}`); }
+    const bl = this.buildings.filter((b) => b.type !== 'camp' && (!b.done || dist(a, b.door) < 14)).slice(0, 7).map((b) => `${this.label(b)}${b.done ? '' : ' ' + Math.round(b.progress / b.labor * 100) + '%'}`);
+    if (bl.length) o.push(`Bâtiments: ${bl.join(', ')}`);
+    const near = []; for (const [k, lab] of [['tree', 'bois'], ['rock', 'pierre'], ['bush', 'baies'], ['coal', 'charbon'], ['iron', 'fer'], ['silver', 'argent'], ['gold', 'or']]) { const t = this.nearestNode(a, k); if (t) near.push(`${lab} ${dir(t)}`); } const w = this.nearestWater(a); if (w) near.push(`eau ${dir(w)}`);
+    o.push(`Proche: ${near.join(', ')}`);
+    const nb = this.agents.filter((x) => x !== a && dist(a, x) <= 8).map((x) => `${x.name}(${x.act?.label || x.state})`);
+    o.push(`Autour: ${nb.join(', ') || 'personne'}${this.agents.length > nb.length + 1 ? ` | ${this.agents.length - nb.length - 1} autres au loin` : ''}`);
+    if (this.board.length) o.push(`Panneau: ${this.board.slice(-2).map((n) => `${n.from}: ${n.text}`).join(' | ')}`);
+    const inbox = a.inbox.splice(0, 5); const voice = inbox.filter((m) => m.type === 'voice');
+    if (voice.length) o.push(`!! VOIX DU CIEL (obéis ou réponds, c'est un ordre ou un conseil divin) : « ${voice.map((m) => m.text).join(' / ')} »`);
+    const others = inbox.filter((m) => m.type !== 'voice').map((m) => m.type === 'say' ? `${m.from} te dit « ${m.text} »` : m.type === 'heard' ? `tu entends ${m.from}→${m.to} « ${m.text} »` : m.type === 'offer' ? `OFFRE #${m.id} de ${m.from}: ${m.give} contre ${m.want}` : m.type === 'announce' ? m.text : '');
+    if (others.filter(Boolean).length) o.push(`Messages: ${others.filter(Boolean).join(' ; ')}`);
+    const rel = Object.entries(a.rel).filter(([, r]) => Math.abs(r.aff) >= 10 || r.tag).slice(0, 5).map(([n, r]) => `${n} ${r.tag || this.relLabel(r.aff)}`); if (rel.length) o.push(`Liens: ${rel.join(', ')}`);
+    if (a.memory.length) o.push(`Souvenirs: ${a.memory.slice(-3).map((m) => m.text.slice(0, 70)).join(' / ')}`);
+    const sg = this.suggest(a); if (sg) o.push(`Idée utile: ${sg.hint}`);
     return o.join('\n');
   }
 
@@ -360,7 +397,14 @@ export class Sim {
 
   // ---------- actions ----------
   soft(a, msg) { a.lastResult = msg; a.state = 'idle'; a.act = null; a.nextDecide = this.t; }
-  fail(a, msg) { a.lastResult = `Impossible : ${msg}.`; a.state = 'idle'; a.act = null; a.nextDecide = this.t + 1; this.remember(a, `Échec : ${msg}.`); }
+  unstick(a) {
+    const door = this.buildings[0].door; let best = null, bd = 1e9;
+    for (let r = 1; r <= 8 && !best; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) { const x = a.x + dx, y = a.y + dy; if (!this.free(x, y)) continue; const p = this.bfs({ x, y }, (u, v) => u === door.x && v === door.y); if (p !== null && Math.abs(dx) + Math.abs(dy) < bd) { bd = Math.abs(dx) + Math.abs(dy); best = { x, y }; } }
+    if (best) { a.x = best.x; a.y = best.y; a.steps = []; a.teleported = this.t; this.log(`${a.name} s'extirpe d'un recoin.`, 'life'); }
+  }
+  fail(a, msg) {
+    if (/aucun chemin|impossible de rejoindre/.test(msg)) { a.stuck = (a.stuck || 0) + 1; if (a.stuck >= 3) { a.stuck = 0; this.unstick(a); } } else a.stuck = 0;
+ a.lastResult = `Impossible : ${msg}.`; a.state = 'idle'; a.act = null; a.nextDecide = this.t + 1; this.remember(a, `Échec : ${msg}.`); }
   setAct(a, type, left, label, extra = {}) { a.state = 'acting'; a.act = { type, left: Math.max(1, left), total: Math.max(1, left), label, ...extra }; }
   walkTo(a, goal, pending, label) {
     const p = this.bfs(a, goal); if (p === null) return false;
@@ -414,7 +458,7 @@ export class Sim {
   }
   end_gather(a, act) {
     const k = act.kind, node = act.node != null ? this.map.nodes[act.node] : null;
-    let per = { wood: 2, stone: 1, berries: 2, fish: 1, coal: 1, iron: 1, silver: 1, gold: 1 }[k];
+    let per = { wood: 1, stone: 1, berries: 2, fish: 1, coal: 1, iron: 1, silver: 1, gold: 1 }[k];
     if (a.inv.tool > 0 && ['wood', 'stone'].includes(k)) per += 1;
     if (JOB_BONUS[a.job] === k) per += 1;
     const lvl = Math.floor((a.skill[k] || 0) / 6); if (lvl >= 2) per += 1;
@@ -422,7 +466,7 @@ export class Sim {
     let n = 0;
     const ticks = act.total || 1; for (let i = 0; i < ticks; i++) n += k === 'fish' ? (Math.random() < 0.65 + (JOB_BONUS[a.job] === 'fish' ? 0.3 : 0) ? 1 + (JOB_BONUS[a.job] === 'fish' ? 1 : 0) : 0) : per;
     const space = CARRY - this.invCount(a); n = Math.min(n, space); if (node) n = Math.min(n, node.amt);
-    if (this.hasEvent('wolf') && ['wood', 'berries'].includes(k) && Math.random() < 0.18) { a.health -= 14; this.log(`🐺 Un loup attaque ${a.name} !`, 'alert', true); this.remember(a, 'Un loup t\'a mordu en forêt.', 2); }
+    if (this.hasEvent('wolf') && ['wood', 'berries'].includes(k) && Math.random() < (this.count('watchtower') ? 0.05 : 0.18)) { a.health -= 14; this.log(`🐺 Un loup attaque ${a.name} !`, 'alert', true); this.remember(a, 'Un loup t\'a mordu en forêt.', 2); }
     if (n > 0) { this.addInv(a, k, n); a.skill[k] = (a.skill[k] || 0) + 1; }
     if (node) { node.amt -= n; if (node.amt <= 0) { node.regrow = node.type === 'tree' ? this.t + 288 : node.type === 'bush' ? this.t + 72 : 0; this.rebuildGrid(); } }
     a.lastResult = n > 0 ? `Tu as récolté ${n} ${ITEM[k]} (sac ${this.invCount(a)}/${CARRY}).` : `Tu n'as rien récolté.`;
@@ -449,30 +493,31 @@ export class Sim {
   do_build(a, d) {
     const type = Object.keys(BUILD).find((t) => t === String(d.type).toLowerCase() || BUILD[t].label.toLowerCase() === String(d.type).toLowerCase());
     if (!type) return this.fail(a, `bâtiment inconnu (${Object.keys(BUILD).join(', ')})`);
-    if (this.buildings.filter((b) => !b.done).length >= 3) return this.fail(a, 'trop de chantiers en cours : aidez à finir les chantiers existants (construct)');
-    const cap = { hut: 14, farm: 3, fishery: 2, mine: 2, tavern: 1, chapel: 1, forge: 1, bakery: 1, sawmill: 1, storehouse: 2 }[type] || 1, have = this.buildings.filter((b) => b.type === type).length;
+    if (this.buildings.filter((b) => !b.done).length >= 2) return this.fail(a, 'trop de chantiers en cours : aidez à finir les chantiers existants (construct)');
+    const cap = { hut: 16, farm: 3, fishery: 2, mine: 2, storehouse: 2 }[type] || 1, have = this.buildings.filter((b) => b.type === type).length;
     if (have >= cap) return this.fail(a, `il y a déjà assez de ${def0(type)} (${have})`);
     const miss = this.missingFor(type); if (miss.length) return this.fail(a, `il manque ${miss.join(', ')} à l'entrepôt pour ${BUILD[type].label}`);
     const site = this.siteFor(type, d.near); if (!site) return this.fail(a, `aucun emplacement valable pour ${BUILD[type].label}`);
     const def = BUILD[type]; for (const [k, q] of Object.entries(def.cost)) this.addStock(k, -q);
     const b = { id: this.nextId++, type, label: def.label, x: site.x, y: site.y, w: def.w, h: def.h, door: site.door, done: false, progress: 0, labor: def.labor, by: a.name };
     this.buildings.push(b); this.rebuildGrid(); this.sites++;
-    this.log(`🔨 ${a.name} trace le chantier : ${def.label} #${b.id} (${this.bundleText(def.cost)}).`, 'build', true);
+    this.log(`🔨 ${a.name} trace le chantier : ${def.label} #${b.id} (${this.bundleText(def.cost)}).`, 'build', true); this.fx('site', b.x + b.w / 2, b.y + b.h / 2);
     this.remember(a, `Tu as lancé ${def.label} #${b.id}.`, 1);
     this.do_construct(a, { id: b.id, times: 4 });
   }
   do_construct(a, d, resumed) {
     const b = this.building(d.id); if (!b || b.done) return this.soft(a, 'Ce chantier est déjà terminé (ou n\'existe pas).');
-    const times = clamp(Math.floor(Number(d.times) || 4), 1, 8);
+    const times = clamp(Math.floor(Number(d.times) || 4), 1, 5);
     if (cheb(a, b.door) > 1) { if (resumed) return this.fail(a, 'impossible de rejoindre le chantier'); if (!this.walkTo(a, (x, y) => cheb({ x, y }, b.door) <= 1 && !this.blocked[y * W + x], { action: 'construct', id: b.id, times }, `au chantier ${this.label(b)}`)) this.fail(a, 'aucun chemin vers le chantier'); return; }
     a.fx = Math.sign(b.x + b.w / 2 - a.x); a.fy = -1;
     this.setAct(a, 'construct', times, `construit ${this.label(b)}`, { siteId: b.id, anim: 'build' });
   }
   end_construct(a, act) {
     const b = this.buildings.find((x) => x.id === act.siteId); if (!b || b.done) return;
-    const bonus = ['stone', 'wood'].includes(JOB_BONUS[a.job]) ? 1.3 : 1; b.progress += act.total * bonus; a.skill.build = (a.skill.build || 0) + 1;
+    const bonus = ['stone', 'wood'].includes(JOB_BONUS[a.job]) ? 1.3 : 1; b.progress += act.total * bonus;
+    for (const w of this.agents) if (w !== a && w.act && w.act.siteId === b.id && Math.random() < 0.5) { const k = [a.name, w.name].sort().join('|'), g = this.pairDay[k] || 0; if (g < 5) { const dd = 0.3 + Math.max(0, compat(a, w)) * 0.5; this.pairDay[k] = g + dd; this.bumpRel(a, w, dd); } } a.skill.build = (a.skill.build || 0) + 1;
     a.lastResult = `Tu as avancé ${this.label(b)} (${Math.min(100, Math.round(b.progress / b.labor * 100))}%).`;
-    if (b.progress >= b.labor) { b.done = true; b.progress = b.labor; this.sites = Math.max(0, this.sites - 1); this.dayStats.built++; this.assignHomes(); this.log(`🏠 ${this.label(b)} est terminé !`, 'build', true); for (const o of this.agents) this.remember(o, `${this.label(b)} est terminé.`, 1); if (b.type === 'tavern') this.log('🍺 La taverne ouvre ses portes : on y vient se détendre.', 'world', true); }
+    if (b.progress >= b.labor) { b.done = true; b.progress = b.labor; this.sites = Math.max(0, this.sites - 1); this.dayStats.built++; this.assignHomes(); this.fx('done', b.x + b.w / 2, b.y + b.h / 2); this.log(`🏠 ${this.label(b)} est terminé !`, 'build', true); for (const o of this.agents) this.remember(o, `${this.label(b)} est terminé.`, 1); if (b.type === 'tavern') this.log('🍺 La taverne ouvre ses portes : on y vient se détendre.', 'world', true); }
   }
   do_work(a, d, resumed) {
     const b = this.building(d.at || d.place || d.building); if (!b || !b.done) return this.fail(a, `aucun bâtiment terminé « ${d.at} » pour y travailler`);
@@ -486,7 +531,7 @@ export class Sim {
     const type = act.btype, st = this.stock, out = {}; const jb = JOB_BONUS[a.job];
     const storm = this.weather === 'orage' && ['farm', 'fishery'].includes(type) ? 0.5 : 1, mult = type === 'farm' ? (this.hasEvent('blight') ? 0.5 : this.hasEvent('harvest') ? 2 : 1) : 1;
     for (let i = 0; i < act.total; i++) {
-      if (type === 'farm') { const n = Math.max(1, Math.round((3 + (jb === 'wheat' ? 1 : 0)) * storm * mult)); this.addStock('wheat', n); out.wheat = (out.wheat || 0) + n; }
+      if (type === 'farm') { const n = Math.max(1, Math.round((3 + (jb === 'wheat' ? 1 : 0) + (this.count('windmill') ? 1 : 0)) * storm * mult)); this.addStock('wheat', n); out.wheat = (out.wheat || 0) + n; }
       else if (type === 'fishery') { const n = Math.max(1, Math.round((2 + (jb === 'fish' ? 1 : 0)) * storm)); this.addStock('fish', n); out.fish = (out.fish || 0) + n; }
       else if (type === 'sawmill') { if (st.wood >= 3) { this.addStock('wood', -3); this.addStock('plank', 2 + (jb === 'wood' ? 1 : 0)); out.plank = (out.plank || 0) + 2 + (jb === 'wood' ? 1 : 0); } else break; }
       else if (type === 'bakery') { if (st.wheat >= 2) { this.addStock('wheat', -2); const n = 3 + (jb === 'bakery' ? 1 : 0); this.addStock('bread', n); out.bread = (out.bread || 0) + n; } else break; }
@@ -558,9 +603,23 @@ export class Sim {
     const o = this.nearTarget(a, d, resumed); if (!o) return;
     const text = String(d.text || '…').slice(0, 220);
     o.inbox.push({ type: 'say', from: a.name, text }); this.wakeFor(o); this.say(a, text); this.hearers(a, o, text);
-    this.bumpRel(a, o, 1); this.dayStats.talks++; a.mood = clamp(a.mood + 1.5, 0, 100); o.mood = clamp(o.mood + 1.5, 0, 100);
+    this.dayStats.talks++; this.chatEffect(a, o);
     this.remember(a, `Tu as dit à ${o.name} : « ${text.slice(0, 90)} »`); this.remember(o, `${a.name} t'a dit : « ${text.slice(0, 90)} »`);
     this.log(`${a.name} → ${o.name} : « ${trimText(text, 160)} »`, 'talk'); a.fx = Math.sign(o.x - a.x); this.setAct(a, 'talk', 2, `parle à ${o.name}`, { anim: 'talk' }); a.lastResult = `Tu as parlé à ${o.name}.`;
+  }
+  // une conversation : l'effet dépend de l'affinité naturelle des deux colons, du hasard, et plafonne par jour (l'amitié se mérite)
+  chatEffect(a, o) {
+    const c = compat(a, o), key = [a.name, o.name].sort().join('|'), gained = this.pairDay[key] || 0, aff = (a.rel[o.name]?.aff || 0);
+    const hot = (a.p.temper + o.p.temper) / 2, r = Math.random();
+    if (c < -0.25 && r < 0.25 + hot * 0.45) {
+      this.bumpRel(a, o, -(2 + Math.round(hot * 3))); a.mood = clamp(a.mood - 3, 0, 100); o.mood = clamp(o.mood - 3, 0, 100); this.dayStats.disputes = (this.dayStats.disputes || 0) + 1;
+      this.log(`😠 ${a.name} et ${o.name} s'accrochent.`, 'dispute', true); this.remember(a, `Dispute avec ${o.name}.`, 1); this.remember(o, `Dispute avec ${a.name}.`, 1); this.fx('anger', o.x, o.y); return;
+    }
+    let d = 0.7 + c * 1.5 + (r - 0.5) * 0.6;
+    if (d > 0) { d = Math.min(d, Math.max(0, 5 - gained)) * (1 - Math.max(0, aff) / 120); this.pairDay[key] = gained + Math.max(0, d); }
+    this.bumpRel(a, o, Math.round(d * 10) / 10);
+    const m = d > 0.3 ? 1.5 : d < 0 ? -1 : 0.4; a.mood = clamp(a.mood + m, 0, 100); o.mood = clamp(o.mood + m, 0, 100);
+    if (d > 0.9 && Math.random() < 0.3) this.fx('heart', o.x, o.y);
   }
   do_offer(a, d, resumed) {
     const o = this.nearTarget(a, d, resumed); if (!o) return;
@@ -577,7 +636,7 @@ export class Sim {
     const of = this.findOffer(a, d); if (!of) return this.fail(a, 'offre introuvable ou expirée');
     const from = this.agent(of.from); if (!this.has(from, of.give) || !this.has(a, of.want)) { of.status = 'void'; return this.fail(a, "l'un de vous n'a plus de quoi honorer l'offre"); }
     if (dist(a, from) > 6) return this.fail(a, `${from.name} est trop loin`);
-    this.swap(from, a, of.give); this.swap(a, from, of.want); of.status = 'done'; this.dayStats.trades++; this.bumpRel(a, from, 3);
+    this.swap(from, a, of.give); this.swap(a, from, of.want); of.status = 'done'; this.dayStats.trades++; this.bumpRel(a, from, 1 + Math.max(0, compat(a, from)) * 2);
     this.log(`🤝 ${a.name} accepte l'offre de ${from.name}.`, 'trade', true); this.setAct(a, 'talk', 1, 'conclut un échange'); a.lastResult = 'Échange conclu.';
     from.inbox.push({ type: 'say', from: a.name, text: '(accepte ton offre)' }); this.wakeFor(from);
   }
@@ -585,7 +644,7 @@ export class Sim {
   do_give(a, d, resumed) {
     const o = this.nearTarget(a, d, resumed); if (!o) return;
     const b = this.normBundle(d.give); if (!Object.keys(b).length || !this.has(a, b)) return this.fail(a, `tu n'as pas ce que tu veux donner`);
-    this.swap(a, o, b); this.dayStats.gifts++; a.rep = clamp(a.rep + 2, -100, 100); this.bumpRel(a, o, 5 + Math.min(10, Object.values(b).reduce((s, v) => s + v, 0) / 2));
+    this.swap(a, o, b); this.dayStats.gifts++; a.rep = clamp(a.rep + 2, -100, 100); this.bumpRel(a, o, 1.5 + Math.min(4, Object.values(b).reduce((s, v) => s + v, 0) / 4) * (0.5 + Math.max(0, compat(a, o))));
     o.inbox.push({ type: 'say', from: a.name, text: `(te donne ${this.bundleText(b)})${d.text ? ' ' + d.text : ''}` }); this.wakeFor(o);
     this.log(`🎁 ${a.name} donne ${this.bundleText(b)} à ${o.name}.`, 'trade', true); if (d.text) this.say(a, d.text); this.setAct(a, 'talk', 1, `donne à ${o.name}`); a.lastResult = `Tu as donné ${this.bundleText(b)} à ${o.name}.`;
   }
@@ -619,18 +678,53 @@ export class Sim {
   }
 
   // ---------- mode dieu ----------
-  whisper(name, text) { const a = this.agent(name); if (!a) return false; a.inbox.push({ type: 'voice', text: String(text).slice(0, 200) }); this.wakeFor(a); this.log(`(Une voix murmure à ${a.name} : « ${String(text).slice(0, 120)} »)`, 'voice'); return true; }
-  godGift(item, qty = 10) { const k = this.itemKey(item); if (!k) return false; this.addStock(k, qty); this.log(`✨ Un don du ciel : +${qty} ${ITEM[k]} à l'entrepôt.`, 'god', true); return true; }
-  godHeal(name) { const list = name ? [this.agent(name)].filter(Boolean) : this.agents; for (const a of list) { a.health = 100; a.energy = Math.max(a.energy, 80); a.sat = Math.max(a.sat, 70); a.mood = Math.min(100, a.mood + 25); if (a.collapsed) { a.collapsed = 0; a.state = 'idle'; a.act = null; } } this.log(`✨ ${name ? list[0]?.name : 'Tous les colons'} sont rétablis par une main invisible.`, 'god', true); return list.length > 0; }
-  godTeleport(name, x, y) { const a = this.agent(name); if (!a || !this.free(x, y)) return false; a.x = x; a.y = y; a.path = []; a.state = 'idle'; a.act = null; a.pending = null; a.nextDecide = this.t; this.log(`✨ ${a.name} est transporté ailleurs.`, 'god', true); return true; }
-  godBuild(type) {
-    if (!BUILD[type]) return false; const s = this.siteFor(type); if (!s) return false; const def = BUILD[type];
-    const b = { id: this.nextId++, type, label: def.label, x: s.x, y: s.y, w: def.w, h: def.h, door: s.door, done: true, progress: def.labor, labor: def.labor, by: 'miracle' };
-    this.buildings.push(b); this.rebuildGrid(); this.assignHomes(); this.log(`✨ ${def.label} #${b.id} surgit de terre par miracle !`, 'god', true); return b;
+  // un souffle divin : le colon l'entend tout de suite, s'interrompt (sauf s'il dort profondément) et y répond
+  whisper(name, text) {
+    const a = this.agent(name); if (!a) return false; text = String(text).trim().slice(0, 200); if (!text) return false;
+    a.inbox.push({ type: 'voice', text }); a.queue = []; this.log(`(Une voix murmure à ${a.name} : « ${text.slice(0, 120)} »)`, 'voice'); this.fx('voice', a.x, a.y);
+    if (a.collapsed > 0 || (a.state === 'sleeping' && a.energy < 30)) { this.say(a, '…mmh ?', 8); return true; }
+    if (a.state === 'sleeping') { a.state = 'idle'; a.act = null; }
+    if (a.state === 'acting' || a.state === 'walking') { if (!a.act || a.act.type !== 'sleep') { a.state = 'idle'; a.act = null; a.path = []; a.pending = null; } }
+    a.heard = text; a.nextDecide = this.t; a.wake = true; a.forceCall = true; this.say(a, a.p.soc > 0.6 ? 'Oh ? Une voix… !' : 'Hein ? Qui parle ?', 10); return true;
   }
-  godSpeedBuild() { let n = 0; for (const b of this.buildings) if (!b.done) { b.progress = b.labor; b.done = true; this.sites = Math.max(0, this.sites - 1); n++; } this.assignHomes(); if (n) this.log(`✨ ${n} chantier(s) s'achèvent d'un coup !`, 'god', true); return n > 0; }
-  godSummon() { return this.summon(); }
-  godWeather(w) { this.weather = w === 'orage' ? 'orage' : 'clair'; if (w !== 'orage') this.active = this.active.filter((e) => e.type !== 'storm'); this.log(`✨ Le temps change : ${this.weather}.`, 'god', true); return true; }
+  godGift(item, qty = 10) { const k = this.itemKey(item); if (!k) return false; this.addStock(k, qty); const c = (this.storages()[0] || this.buildings[0]); this.fx('gift', c.x + c.w / 2, c.y + c.h / 2, { item: k }); this.log(`✨ Un don du ciel : +${qty} ${ITEM[k]} à l'entrepôt.`, 'god', true); for (const a of this.agents) { a.mood = clamp(a.mood + 4, 0, 100); a.inbox.push({ type: 'announce', text: `Un don du ciel : ${qty} ${ITEM[k]} sont tombés à l'entrepôt !` }); } return true; }
+  godHeal(name) { const list = name ? [this.agent(name)].filter(Boolean) : this.agents; for (const a of list) { a.health = 100; a.sick = 0; a.energy = Math.max(a.energy, 80); a.sat = Math.max(a.sat, 70); a.mood = Math.min(100, a.mood + 25); this.fx('heal', a.x, a.y); this.say(a, a.p.pious > 0.5 ? 'Un miracle !' : 'Je me sens mieux !', 10); if (a.collapsed) { a.collapsed = 0; a.state = 'idle'; a.act = null; } } this.log(`✨ ${name ? list[0]?.name : 'Tous les colons'} ${name ? 'est' : 'sont'} soigné(s) par une lumière du ciel.`, 'god', true); return list.length > 0; }
+  godBless(name) { const a = this.agent(name); if (!a) return false; a.mood = 100; a.health = 100; a.energy = 100; a.sat = Math.max(a.sat, 80); a.blessed = this.t + 72; for (const k of Object.keys(a.skill)) a.skill[k] += 2; this.fx('bless', a.x, a.y); this.say(a, 'Je me sens… invincible !', 14); this.log(`🌟 ${a.name} est béni : il travaille mieux et ne se fatigue plus pendant un jour.`, 'god', true); this.remember(a, 'Une bénédiction t\'a touché : tu te sens plein de force.', 2); return true; }
+  godTeleport(name, x, y) { const a = this.agent(name); if (!a || !this.free(x, y)) return false; this.fx('tp', a.x, a.y); a.x = x; a.y = y; a.path = []; a.steps = []; a.teleported = this.t; a.state = 'idle'; a.act = null; a.pending = null; a.queue = []; a.nextDecide = this.t; this.fx('tp', x, y); this.say(a, 'Hein ?! Où suis-je ?', 12); this.log(`✨ ${a.name} est transporté ailleurs.`, 'god', true); return true; }
+  godLightning(x, y) {
+    this.fx('lightning', x, y); let msg = 'La foudre frappe le sol.';
+    const id = this.map.nodeAt[y]?.[x]; const n = id >= 0 ? this.map.nodes[id] : null;
+    if (n && n.type === 'tree' && n.amt > 0) { n.amt = 0; n.regrow = this.t + 288; this.addStock('wood', 6); this.rebuildGrid(); msg = 'La foudre fend un arbre : +6 bois.'; }
+    else if (n && n.type === 'rock' && n.amt > 0) { n.amt = Math.max(0, n.amt - 4); this.addStock('stone', 4); msg = 'La foudre éclate un rocher : +4 pierre.'; }
+    for (const a of this.agents) if (Math.abs(a.x - x) + Math.abs(a.y - y) <= 2) { a.health = Math.max(5, a.health - 25); this.say(a, 'AAAH !', 10); a.mood = clamp(a.mood - 12, 0, 100); }
+    for (const a of this.agents) if (dist(a, { x, y }) <= 9) a.mood = clamp(a.mood - 2, 0, 100);
+    this.log(`⚡ ${msg}`, 'god', true); return true;
+  }
+  godGrow(x, y, r = 7) { let k = 0; for (const n of this.map.nodes) if (n.type !== 'gone' && n.amt < n.max && ['tree', 'bush'].includes(n.type) && Math.hypot(n.x - x, n.y - y) <= r) { n.amt = n.max; n.regrow = 0; k++; } if (k) this.rebuildGrid(); this.fx('grow', x, y, { r }); this.log(k ? `🌱 La forêt repousse d'un coup (${k} arbres et buissons).` : '🌱 Rien à faire pousser ici.', 'god', true); return k > 0; }
+  godBuild(type, near) {
+    if (!BUILD[type]) return false; const s = this.siteFor(type, near); if (!s) return false; const def = BUILD[type];
+    const b = { id: this.nextId++, type, label: def.label, x: s.x, y: s.y, w: def.w, h: def.h, door: s.door, done: true, progress: def.labor, labor: def.labor, by: 'miracle' };
+    this.buildings.push(b); this.rebuildGrid(); this.assignHomes(); this.fx('miracle', b.x + b.w / 2, b.y + b.h / 2); this.log(`✨ ${def.label} #${b.id} surgit de terre par miracle !`, 'god', true); for (const a of this.agents) { a.mood = clamp(a.mood + 3, 0, 100); } return b;
+  }
+  godSpeedBuild() { let n = 0; for (const b of this.buildings) if (!b.done) { b.progress = b.labor; b.done = true; this.sites = Math.max(0, this.sites - 1); this.fx('miracle', b.x + b.w / 2, b.y + b.h / 2); n++; } this.assignHomes(); if (n) this.log(`✨ ${n} chantier(s) s'achèvent d'un coup !`, 'god', true); return n > 0; }
+  // ordre direct (sans passer par le modèle) : le colon s'interrompt et obéit tout de suite
+  order(name, d, text) {
+    const a = this.agent(name); if (!a) return false;
+    if (a.collapsed > 0 || (a.state === 'sleeping' && a.energy < 25)) { this.say(a, 'Zzz… trop épuisé…', 10); return false; }
+    a.queue = []; a.state = 'idle'; a.act = null; a.path = []; a.pending = null; a.heard = null;
+    this.say(a, text || (a.p.temper > 0.6 ? 'Bon, bon… j\'y vais.' : 'À vos ordres !'), 10); this.fx('voice', a.x, a.y);
+    this.log(`(Un ordre venu d'en haut : ${a.name} s'exécute.)`, 'voice'); this.start(a, d, false); return true;
+  }
+  godDemolish(id) {
+    const i = this.buildings.findIndex((b) => b.id === id); const b = this.buildings[i]; if (!b || b.type === 'camp') return false;
+    for (const [k, q] of Object.entries(BUILD[b.type].cost)) this.addStock(k, Math.floor(q / 2));
+    if (!b.done) this.sites = Math.max(0, this.sites - 1); this.buildings.splice(i, 1);
+    for (const a of this.agents) { if (a.act && (a.act.siteId === id || a.act.bid === id)) { a.state = 'idle'; a.act = null; a.path = []; } if (a.home === id) a.home = null; if (a.pending && a.pending.id === id) a.pending = null; }
+    this.rebuildGrid(); this.assignHomes(); this.fx('site', b.x + b.w / 2, b.y + b.h / 2); this.fx('lightning', b.x + b.w / 2, b.y + b.h / 2); this.log(`🧹 ${this.label(b)} est rasé (la moitié des matériaux est récupérée).`, 'god', true); return b;
+  }
+  godSummon() { const a = this.summon(); return a || null; }
+  godFeast() { for (const a of this.agents) { a.sat = Math.min(100, a.sat + 40); a.mood = clamp(a.mood + 12, 0, 100); } this.startEvent('festival'); this.fx('feast', this.buildings[0].door.x, this.buildings[0].door.y); this.log('🍖 Un banquet tombé du ciel ! Tout le monde mange à sa faim.', 'god', true); return true; }
+  godWeather(w) { this.weather = w === 'orage' ? 'orage' : 'clair'; if (w !== 'orage') this.active = this.active.filter((e) => e.type !== 'storm'); else this.fx('lightning', this.buildings[0].door.x + 5, this.buildings[0].door.y - 3); this.log(`✨ Le temps change : ${this.weather === 'orage' ? 'orage' : 'ciel dégagé'}.`, 'god', true); return true; }
 
   // ---------- export ----------
   snapshot() {
@@ -639,10 +733,11 @@ export class Sim {
       active: this.active.map((e) => ({ type: e.type, label: e.label, icon: e.icon, until: this.clockAt(e.until) })), dayStats: this.dayStats, stats: this.stats, maxCalls: this.maxCalls, lastError: this.lastError || '',
       stock: this.stock, level: this.level, beds: this.beds(), goal: this.goal && { text: this.goal.text, want: this.goal.want[0], missing: this.goal.want[0] && BUILD[this.goal.want[0]] ? this.missingFor(this.goal.want[0]) : [] }, goalsDone: this.goalsDone.length, goalsTotal: GOALS.length,
       board: this.board.slice(-5), offers: this.offers.filter((o) => o.status === 'open').map((o) => ({ id: o.id, from: o.from, to: o.to, give: this.bundleText(o.give), want: this.bundleText(o.want) })),
-      buildings: this.buildings.map((b) => ({ id: b.id, type: b.type, label: b.label, x: b.x, y: b.y, w: b.w, h: b.h, door: b.door, done: b.done, pct: Math.min(1, b.progress / b.labor) })),
+      buildings: this.buildings.map((b) => ({ id: b.id, type: b.type, label: b.label, x: b.x, y: b.y, w: b.w, h: b.h, door: b.door, done: b.done, pct: Math.min(1, b.progress / b.labor), by: b.by || '', workers: this.agents.filter((x) => x.act && (x.act.siteId === b.id || x.act.bid === b.id)).map((x) => x.name), occupants: b.type === 'hut' ? this.agents.filter((x) => x.home === b.id).map((x) => x.name) : undefined })),
+      goals: GOALS.map((g) => ({ id: g.id, text: g.text, tip: g.tip || '', done: this.goalsDone.includes(g.id), want: g.want[0] || '' })), weddings: this.weddings, avgMood: Math.round(this.avgMood()), tick: this.t,
       nodes: this.map.nodes.map((n) => n.amt),
       agents: this.agents.map((a) => ({
-        name: a.name, age: a.age, job: a.job, color: a.color, hair: a.hair, traits: a.traits, bio: a.bio, x: a.x, y: a.y, fx: a.fx, fy: a.fy, state: a.state, act: a.act?.label || '', anim: a.act?.anim || (a.state === 'walking' ? 'walk' : a.state === 'sleeping' ? 'sleep' : 'idle'), thinking: a.thinking,
+        name: a.name, age: a.age, job: a.job, steps: a.steps, sick: a.sick > 0, blessed: a.blessed > this.t, tp: a.teleported || 0, speech: a.p.speech, quirk: a.p.quirk, spouse: a.spouse || '', p: a.p, born: a.born, color: a.color, hair: a.hair, traits: a.traits, bio: a.bio, x: a.x, y: a.y, fx: a.fx, fy: a.fy, state: a.state, act: a.act?.label || '', anim: a.act?.anim || (a.state === 'walking' ? 'walk' : a.state === 'sleeping' ? 'sleep' : 'idle'), thinking: a.thinking,
         sat: Math.round(a.sat), energy: Math.round(a.energy), health: Math.round(a.health), mood: Math.round(a.mood), inv: a.inv, carry: this.invCount(a), goal: a.goal, thought: a.thought, bubble: a.bubble, home: a.home,
         ambition: a.ambition, secret: a.secret, rep: Math.round(a.rep), repLabel: this.repLabel(a.rep), actType: a.act?.type || '', place: this.placeLabel(a),
         skills: Object.entries(a.skill).filter(([k]) => WORK_LABEL[k]).map(([k, v]) => ({ k, label: WORK_LABEL[k], level: Math.min(5, Math.floor(v / 6)), pct: Math.round((v % 6) / 6 * 100) })),
@@ -651,6 +746,8 @@ export class Sim {
       })),
     };
   }
+  // version légère pour l'affichage 3D (appelée à chaque tick) : seulement ce qu'il faut pour animer les colons
+  viewAgents() { return this.agents.map((a) => ({ name: a.name, job: a.job, color: a.color, hair: a.hair, age: a.age, x: a.x, y: a.y, fx: a.fx, fy: a.fy, steps: a.steps, anim: a.act?.anim || (a.state === 'walking' ? 'walk' : a.state === 'sleeping' ? 'sleep' : 'idle'), state: a.state, carry: this.invCount(a), bubble: a.bubble, thinking: a.thinking, actType: a.act?.type || '', sat: Math.round(a.sat), mood: Math.round(a.mood), sick: a.sick > 0, blessed: a.blessed > this.t, tp: a.teleported || 0, home: a.home })); }
   serialize() {
     const { t, nextId, events, offers, stats, stock, board, goalsDone, extra, buildings, sites, agents, active, weather, dayStats } = this;
     return { v: 3, t, nextId, events, offers, stats, stock, board, goalsDone, extra, buildings, sites, agents, active, weather, dayStats, nodeState: this.map.nodes.map((n) => [n.amt, n.regrow]) };
