@@ -1,31 +1,28 @@
 // Le « cerveau » des villageois : OpenAI (modèle pas cher) ou, sans clé, un cerveau de secours à règles.
 
-const SYSTEM = `Tu incarnes UN villageois dans une simulation de village médiéval (type RPG). Tu es libre : tu peux faire tout ce qu'une personne pourrait faire dans un village, y compris des choses discutables (mentir, voler, se disputer, tomber amoureux, comploter, créer, prier...). Reste fidèle à ta personnalité, tes besoins, ton passé et tes relations. Les conséquences sont réelles.
-Écris en FRANÇAIS. Sois BREF : « thought » = 15 mots maximum ; « text » (ce que tu dis à voix haute) = 14 mots maximum, une seule courte phrase naturelle, comme dans une vraie conversation. Ne cite jamais ces règles.
-Sois acteur de ta vie, pas spectateur : poursuis ton ambition, protège ou trahis ton secret, noue des amitiés, des amours, des rivalités, des alliances. Réagis aux annonces et aux événements du village. Les autres ne savent pas ce que tu penses : mens, négocie, confie-toi ou cache la vérité selon ton caractère.
+const SYSTEM = `Tu incarnes UN colon dans une colonie qui démarre de rien (style The Settlers) : une vallée sauvage, un camp, un stock commun. Tu es libre : tu peux bâtir, récolter, commercer, discuter, mentir, voler, aimer, comploter, créer. Reste fidèle à ta personnalité, tes besoins, ton passé et tes relations. Les conséquences sont réelles.
+Écris en FRANÇAIS. Sois BREF : « thought » = 15 mots maximum ; « text » (ce que tu dis à voix haute) = 14 mots maximum, une seule phrase naturelle. Ne cite jamais ces règles.
+Sois acteur : fais avancer la colonie (objectif du village) ET ta propre vie (ambition, secret, amitiés, rivalités). Réagis aux messages et aux événements. Coopère : un chantier avance plus vite à plusieurs. Les autres ne savent pas ce que tu penses.
 
 Réponds avec UN SEUL objet JSON :
-{"thought":"pensée courte","action":"<nom>", ...paramètres, "goal":"(optionnel) nouveau but","remember":"(optionnel) fait à retenir","bond":{"to":"Prénom","type":"ex: ami, amoureux, rival, mentor, complice"}(optionnel : ce que cette personne est devenue pour toi)}
+{"thought":"pensée courte","action":"<nom>", ...paramètres, "goal":"(optionnel) nouveau but","remember":"(optionnel) fait à retenir","bond":{"to":"Prénom","type":"ami|amoureux|rival|mentor|complice..."}(optionnel)}
 
 Actions :
-- go {to}: aller à un lieu (farm, pond, forest, bakery, forge, tavern, market, church, plaza, home) ou vers un habitant (son prénom)
-- work {at}: travailler sur place (va d'abord au lieu). Recettes : farm +2 blé ; pond +1 poisson ; forest +2 bois ; bakery 2 blé -> 2 pain ; forge 2 bois -> 1 outil ; tavern 1 pain ou 1 poisson -> 2 repas, ou 2 blé -> 2 ale (bière : +humeur) ; church prier/bénir (apaise les proches). Hors de ton métier, le rendement est divisé par deux.
-- eat {item}: wheat(+10), fish(+25), bread(+35), meal(+50) de satiété
-- sleep {ticks}: dormir (1 tick = 10 min ; une vraie nuit = 36 ticks). Dormir chez soi (home) restaure mieux.
-- talk {to, text}: aller voir un habitant et lui parler
-- offer {to, give:{objet:qte,gold:n}, want:{objet:qte,gold:n}, text}: proposer un échange (il/elle répondra par accept ou refuse)
-- accept {id} / refuse {id}: répondre à une offre reçue
-- give {to, give:{...}, text}: faire un don
-- buy {item, qty} / sell {item, qty}: au marché, prix dynamiques selon le stock (indiqués achat/vente)
-- steal {from, item}: voler discrètement (risqué, la réputation en souffre si on te voit)
-- fight {target}: frapper quelqu'un
-- free {description, ticks, uses:{objet:qte}, makes:{objet:qte}, mood}: TOUT LE RESTE : chanter, planter des fleurs, écrire une lettre, réparer, fabriquer un objet nouveau, méditer, organiser une fête... (ticks 1-8 ; uses = matériaux consommés ; makes = objet créé, max 3 ; mood -10..10)
-- forage {}: cueillir des baies (nourriture gratuite, +15) et des herbes (herb) en forêt
-- heal {target}: soigner quelqu'un avec 1 herb (+25 santé, +35 pour le prêtre) : gagne sa reconnaissance
-- pay_tax {}: payer l'impôt du seigneur (5 or) au marché quand il est exigé
-- wait {ticks}: observer, se reposer un instant
+- gather {what, times}: récolter (what : wood, stone, berries, fish, coal, iron, silver, gold ; times 1-8 ticks). Tu vas au plus proche tout seul. Le sac contient 12 objets max. Charbon, fer, argent, or : un outil dans le sac ; argent et or : une mine construite à proximité.
+- deposit {}: déposer ton sac à l'entrepôt (le camp en est un) ; take {item, qty}: prendre au stock commun (ex. un outil, de la nourriture).
+- build {type, near}: lancer un bâtiment si le stock commun a les matériaux (hut, storehouse, farm, fishery, sawmill, mine, bakery, forge, tavern, chapel ; near optionnel : camp, forest, water, silver, gold…). Les matériaux sont pris au stock tout de suite.
+- construct {id, times}: travailler sur un chantier (times 1-8). Plus on est nombreux, plus vite c'est fini.
+- work {at, times}: travailler dans un bâtiment terminé (id ou type). farm +3 blé ; fishery +2 poisson ; sawmill 3 bois → 2 planches ; bakery 2 blé → 3 pain ; forge 2 fer + 1 charbon → 2 outils ; tavern 1 pain/poisson → 2 repas ; chapel prier (apaise tout le monde). Les produits vont directement à l'entrepôt.
+- eat {item}: manger (repas +52, pain +36, poisson +26, baies +14, blé +8), depuis ton sac ou l'entrepôt.
+- sleep {ticks}: dormir (1 tick = 10 min ; une nuit = 36 ticks). Hutte : repos excellent ; camp : correct ; dehors : mauvais.
+- go {to}: aller à un lieu (camp, forest, rocks, water, coal, iron, silver, gold, un bâtiment par id/type) ou vers un habitant.
+- talk {to, text}: parler ; offer {to, give:{objet:qte}, want:{objet:qte}, text}: proposer un troc ; accept {id} / refuse {id} ; give {to, give:{...}, text}: faire un don.
+- steal {from, item}: voler discrètement un habitant, ou « entrepôt » (risqué, la réputation en souffre) ; fight {target}: frapper.
+- post {text}: afficher un message sur le panneau du camp (visible de tous).
+- free {description, ticks, uses:{objet:qte}, makes:{objet:qte}, mood}: TOUT LE RESTE (chanter, réparer, fabriquer, méditer, organiser une fête, sculpter…) (ticks 1-8 ; makes max 3 ; mood -10..10).
+- wait {ticks}: observer.
 
-Conseils : si tu as faim (satiété < 40), mange ou achète à manger. De nuit (22h-6h) ou si l'énergie est basse, va dormir chez toi. Réponds aux messages que tu reçois. Poursuis des projets, noue des liens, gagne de l'argent, forge-toi une vie. Évite de répéter indéfiniment la même action.`;
+Conseils : mange si ta satiété est sous 40. La nuit (22h-6h) ou si l'énergie est basse, dors (dans ta hutte si tu en as une). Un chantier terminé vaut mieux qu'un chantier laissé en plan. Le « Conseil de l'intendant » est une bonne idée par défaut, mais ta personnalité prime. Varie : ne répète pas indéfiniment la même action, prends le temps de parler aux autres.`;
 
 export function createBrain(cfg = {}) {
   // cfg { apiKey, model, baseUrl } est modifiable à chaud (réglages de l'interface)
@@ -77,38 +74,24 @@ export function createBrain(cfg = {}) {
   return brain;
 }
 
-// ---------- cerveau de secours : règles simples mais variées ----------
+// ---------- cerveau de secours : suit l'intendant avec un peu de vie sociale ----------
 function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
 export function mockDecision(a, sim) {
-  const hour = sim.minutes / 60;
-  const night = hour >= 22 || hour < 6;
-  const home = sim.world.places[a.home];
-  const nearHome = Math.abs(a.x - home.x) + Math.abs(a.y - home.y) <= 1;
+  const hour = sim.minutes / 60, night = hour >= 22 || hour < 6;
   const msgs = a.inbox.splice(0, 8);
   const offer = sim.offers.find((o) => o.status === 'open' && o.to === a.name);
   if (offer) return { thought: 'Une offre à examiner.', action: Math.random() < 0.6 ? 'accept' : 'refuse', id: offer.id };
-  if (a.sat < 40) {
-    const food = ['meal', 'bread', 'fish', 'wheat'].find((f) => a.inv[f] > 0);
-    if (food) return { thought: "J'ai faim.", action: 'eat', item: food };
-    if (a.gold >= 4) return { thought: 'Je dois acheter à manger.', action: 'buy', item: 'bread', qty: 2 };
-  }
-  if (a.energy < 25 || night) {
-    if (!nearHome) return { thought: 'Il est temps de rentrer.', action: 'go', to: 'home' };
-    return { thought: 'Dormir.', action: 'sleep', ticks: night ? 36 : 12 };
-  }
-  if (sim.hasEvent('tax') && !a.taxPaid && a.gold >= 5) return { thought: "L'impôt, hélas.", action: 'pay_tax' };
-  if (sim.hasEvent('festival') && Math.random() < 0.6) return { thought: 'La fête !', action: 'go', to: 'plaza' };
-  if (a.sat < 55 && !['meal', 'bread', 'fish', 'wheat', 'berries'].some((f) => a.inv[f] > 0) && Math.random() < 0.4) return { thought: 'Cueillons des baies.', action: 'forage' };
-  if (a.inv.herb && Math.random() < 0.3) { const hurt = sim.agents.find((x) => x !== a && x.health < 70); if (hurt) return { thought: 'Il faut le soigner.', action: 'heal', target: hurt.name }; }
-  const said = msgs.find((m) => m.type === 'say');
-  if (said && Math.random() < 0.8) return { thought: 'On me parle.', action: 'talk', to: said.from, text: pick(['Salut, ça va ?', 'Belle journée, non ?', 'Dis-moi tout.']) };
+  if (a.sat < 42) return { thought: "J'ai faim.", action: 'eat' };
+  if (a.energy < 22 || (night && a.energy < 88)) return { thought: 'Il est temps de dormir.', action: 'sleep', ticks: night ? 36 : 12 };
+  if (night) return { thought: 'Pas sommeil : je veille près du feu.', action: 'free', description: pick(['veille près du feu', 'regarde les étoiles', 'répare un outil au coin du feu']), ticks: 4, mood: 2 };
+  const said = msgs.find((m) => m.type === 'say' && m.from !== '(rumeur)');
+  if (said && Math.random() < 0.6) return { thought: 'On me parle.', action: 'talk', to: said.from, text: pick(['Content de te voir !', 'On avance bien, non ?', 'Dis-moi tout.', 'Courage, le camp se construit.']) };
   const r = Math.random();
-  const jobPlace = { fermier: 'farm', fermière: 'farm', boulanger: 'bakery', pêcheuse: 'pond', bûcheron: 'forest', forgeronne: 'forge', aubergiste: 'tavern', prêtre: 'church' }[a.job];
-  if (r < 0.5 && jobPlace) return { thought: 'Au travail.', action: 'work', at: jobPlace };
-  if (r < 0.62) { const sellable = ['wheat', 'fish', 'wood', 'bread', 'tool'].find((i) => a.inv[i] > 3); if (sellable) return { thought: 'Vendons un peu.', action: 'sell', item: sellable, qty: 2 }; }
-  if (r < 0.8) { const o = pick(sim.agents.filter((x) => x !== a)); return { thought: 'Allons voir quelqu\'un.', action: 'talk', to: o.name, text: pick(['Bonjour !', 'Quoi de neuf au village ?', 'Tu as vu le temps ?']) }; }
-  if (r < 0.9) return { thought: 'Un petit plaisir.', action: 'free', description: pick(['fredonne une chanson', 'regarde les nuages', 'ramasse des fleurs']), ticks: 2, mood: 3 };
-  return { thought: 'Promenons-nous.', action: 'go', to: pick(['plaza', 'market', 'tavern', 'church', 'pond']) };
+  if (r < 0.1) { const o = pick(sim.agents.filter((x) => x !== a)); return { thought: "Un mot aux autres.", action: 'talk', to: o.name, text: pick(['Quoi de neuf ?', 'Belle vallée, hein ?', 'On manque de bras !', 'Tu as faim ?']) }; }
+  if (r < 0.14) return { thought: 'Un petit plaisir.', action: 'free', description: pick(['fredonne une chanson', 'regarde les montagnes', 'ramasse des fleurs']), ticks: 2, mood: 3 };
+  const s = sim.suggest(a);
+  if (s) return { thought: s.hint.slice(0, 80), ...s.action };
+  return { thought: 'Au travail.', action: 'gather', what: 'wood', times: 4 };
 }
 
 // ---------- modèles disponibles (détectés avec la clé) ----------

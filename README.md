@@ -1,29 +1,28 @@
 # Agent Society
 
-Un village médiéval 2D (style Pokémon) peuplé de 10 agents autonomes. Chacun a une personnalité, des besoins
-(faim, énergie, santé, humeur), un métier, de l'argent, des relations et une mémoire. Leurs décisions viennent
-d'un LLM (OpenAI, modèle très peu cher). Ils peuvent faire ce qu'ils veulent : travailler, commercer, offrir,
-mentir, voler, se battre, créer de nouveaux objets, prier, chanter… (action `free`).
+Une colonie en 3D (low-poly, three.js) : dix colons débarquent dans une vallée sauvage avec un feu de camp et
+quelques tentes. Il faut tout bâtir : couper du bois, tailler la pierre, miner charbon, fer, argent et or,
+construire huttes, entrepôt, ferme, pêcherie, scierie, mine, boulangerie, forge, taverne, chapelle.
+Leurs décisions viennent d'un LLM (OpenAI, modèle très peu cher) ; ils ont personnalité, ambition, secret,
+relations, réputation, compétences et mémoire.
 
-100 % navigateur : le village tourne sur ton appareil (ordinateur ou téléphone), la clé OpenAI se saisit dans
-la page (⚙), reste dans le stockage local et n'est envoyée qu'à api.openai.com. La partie est sauvegardée localement.
+100 % navigateur : tout tourne sur ton appareil. La clé OpenAI se saisit dans ⚙, reste dans le stockage local
+et n'est envoyée qu'à api.openai.com. Sans clé, un cerveau de secours à règles fait vivre la colonie.
 
 ## Utiliser
-- En ligne (GitHub Pages) : ouvre l'adresse du site, touche ⚙, colle ta clé, « Enregistrer et lancer ».
-- En local : `npm start` puis http://localhost:3000 (Node 18+, aucune dépendance).
-- `npm run check` vérifie la carte et simule 3 jours sans API.
+- En ligne (GitHub Pages) : ouvre le site, touche ⚙, colle ta clé, « Enregistrer et lancer ».
+- En local : `npm start` puis http://localhost:3000.
+- `npm run check` simule 3 jours sans API et affiche un rapport.
 
-## Ce qui se passe dans le village
-- Chaque habitant a une **ambition**, un **secret**, des relations de départ (famille, rivalités, amours cachées), une **réputation** et des **compétences** qui progressent.
-- **Événements** aléatoires (ou déclenchés par toi depuis l'onglet Village) : tempête, fête, caravane, loup, mauvaise récolte, récolte miraculeuse, impôt du seigneur, rumeur.
-- Actions : travailler, parler, échanger, donner, acheter/vendre, voler, se battre, cueillir, soigner, payer l'impôt, et l'action libre `free` pour tout le reste. Le modèle peut aussi qualifier une relation (`bond` : ami, amoureux, rival…).
-- Interface : bulles et émotes sur la carte, bandeaux d'actualité, chronique quotidienne, graphe des relations, fiche de chaque habitant (pensée, secret, souvenirs).
+## Caméra
+Un doigt / glisser : déplacer. Pincer : zoomer. Deux doigts qui tournent (ou clic droit / Maj + glisser) : pivoter. Molette : zoom. Toucher un colon : le suivre et ouvrir sa fiche.
 
-## Coût
-Modèle : détecté avec ta clé (le moins cher d’abord, ex. `gpt-5-nano`). L'interface affiche appels, tokens et coût estimé.
-Garde-fou « limite d'appels » (2000 par défaut) : pause automatique. Ordre de grandeur : ~0,0002 $ par décision.
-Conseil : crée une clé dédiée avec une limite de dépense basse chez OpenAI.
+## Mode dieu (onglet Colonie et fiche d'un colon)
+Beau temps / orage, événements (tempête, fête, caravane, loups, mauvaise récolte, récolte miraculeuse, rumeur),
+don de ressources, miracle (bâtiment qui surgit), finir les chantiers, faire venir un colon, soigner, téléporter
+un colon, lui souffler une idée.
 
 ## Code
-- `docs/engine/` : carte (`world.js`), habitants (`agents.js`), règles et actions (`sim.js`), cerveau LLM (`brain.js`)
-- `docs/` : interface (canvas, fiches, chronique, marché). 1 tick = 10 min de jeu, 144 ticks par jour.
+- `docs/engine/` : carte (`mapgen.js`), données (`defs.js`), colons (`agents.js`), règles (`sim.js`), cerveau LLM (`brain.js`).
+- `docs/view/` : terrain, bâtiments, personnages, monde 3D. `docs/game.js` : interface. 1 tick = 10 min de jeu.
+- `docs/vendor/` : three.js (embarqué).

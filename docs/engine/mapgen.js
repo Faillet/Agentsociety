@@ -47,11 +47,6 @@ export function generate(seed = SEED) {
     const g = Math.exp(-(((x - 19) / 8) ** 2 + ((y - 25) / 6) ** 2));
     fert[y][x] = Math.min(1, fbm(x / 7, y / 7, seed + 3) * 0.9 + g * 0.5 - 0.1);
   }
-  // anneau montagneux : le monde est fermé de tous côtés
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const d = Math.min(x, y, W - 1 - x, H - 1 - y);
-    if (d < 2.5 + 2.2 * fbm(x / 4, y / 4, seed + 6)) tiles[y][x] = T.ROCK;
-  }
   // clairière du camp
   const inCamp = (x, y, r) => (x - CAMP.x) ** 2 + (y - CAMP.y) ** 2 <= r * r;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (inCamp(x, y, 5.5) && tiles[y][x] !== T.WATER) tiles[y][x] = T.GRASS;
@@ -89,6 +84,22 @@ export function generate(seed = SEED) {
   for (const [dx, dy] of [[-4, -5], [-6, 3], [5, 6], [8, -4], [-8, -2], [3, 8], [-2, -9], [10, 3]]) { let x = CAMP.x + dx, y = CAMP.y + dy; for (let k = 0; k < 6 && !free(x, y); k++) y++; if (free(x, y)) add('bush', x, y, { amt: 4, max: 4 }); }
   for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) if (free(x, y) && !inCamp(x, y, 6) && fert[y][x] > 0.5 && hash2(x, y, seed + 19) < 0.012) add('bush', x, y, { amt: 4, max: 4 });
 
+  // sentiers : on dégage la forêt sur le chemin le plus court du camp vers chaque gisement, la rive est incluse (par le gué)
+  {
+    const start = CAMP.y * W + CAMP.x + 3 * W, INF = 1e9, dist = new Float32Array(W * H).fill(INF), prev = new Int32Array(W * H).fill(-1), done = new Uint8Array(W * H);
+    const cost = (x, y) => { const t = tiles[y][x]; if (t === T.WATER || t === T.ROCK) return INF; const id = nodeAt[y][x]; if (id >= 0) { const n = nodes[id]; if (n.type === 'tree') return 5; if (n.type === 'bush') return 2; return INF; } return t === T.SHALLOW ? 2 : 1; };
+    dist[start] = 0;
+    for (;;) {
+      let u = -1, bu = INF; for (let i = 0; i < W * H; i++) if (!done[i] && dist[i] < bu) { bu = dist[i]; u = i; } if (u < 0) break; done[u] = 1;
+      const ux = u % W, uy = (u / W) | 0;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const x = ux + dx, y = uy + dy; if (x < 0 || y < 0 || x >= W || y >= H) continue; const c = cost(x, y); if (c >= INF) continue; const nd = bu + c; if (nd < dist[y * W + x]) { dist[y * W + x] = nd; prev[y * W + x] = u; } }
+    }
+    for (const n of nodes) {
+      if (!['rock', 'coal', 'iron', 'silver', 'gold'].includes(n.type)) continue;
+      let best = -1, bd = INF; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) { const x = n.x + dx, y = n.y + dy; if (x < 0 || y < 0 || x >= W || y >= H) continue; if (dist[y * W + x] < bd) { bd = dist[y * W + x]; best = y * W + x; } }
+      for (let k = best; k >= 0; k = prev[k]) { const id = nodeAt[(k / W) | 0][k % W]; if (id >= 0 && nodes[id].type === 'tree') { nodes[id].type = 'gone'; nodes[id].amt = 0; nodeAt[(k / W) | 0][k % W] = -1; } }
+    }
+  }
   return { W, H, tiles, fert, nodes, nodeAt, camp: { ...CAMP }, seed };
 }
 

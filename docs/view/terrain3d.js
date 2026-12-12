@@ -10,7 +10,12 @@ const WATER_Y = -0.12;
 export function buildTerrain(map) {
   const { W: MW, H: MH, seed } = map;
   const W = MW + PAD * 2, H = MH + PAD * 2;
-  const cls = Array.from({ length: H }, (_, y) => Uint8Array.from({ length: W }, (_, x) => { const a = x - PAD, b = y - PAD; return a < 0 || b < 0 || a >= MW || b >= MH ? T.ROCK : map.tiles[b][a]; }));
+  const cls = Array.from({ length: H }, (_, y) => Uint8Array.from({ length: W }, (_, x) => {
+    const a = x - PAD, b = y - PAD;
+    if (a >= 0 && b >= 0 && a < MW && b < MH) return map.tiles[b][a];
+    const e = map.tiles[Math.max(0, Math.min(MH - 1, b))][Math.max(0, Math.min(MW - 1, a))]; // la plaine prolonge la vallée ; rivières et lacs se perdent dans la brume
+    return e === T.WATER || e === T.SHALLOW ? T.WATER : e === T.SAND ? T.SAND : T.GRASS;
+  }));
   // champs lissés par classe (flou 3x3 répété) pour des transitions douces
   const mk = () => new Float32Array(W * H);
   const F = { rock: mk(), water: mk(), sand: mk(), dirt: mk(), shallow: mk() };
@@ -44,7 +49,7 @@ export function buildTerrain(map) {
   const geo = new THREE.PlaneGeometry(W, H, gx - 1, gz - 1); geo.rotateX(-Math.PI / 2); geo.translate(MW / 2, 0, MH / 2);
   const pos = geo.attributes.position, col = new Float32Array(pos.count * 3);
   const C = (h) => new THREE.Color(h);
-  const gA = C('#5f9a3d'), gB = C('#79b24a'), gC = C('#4d8a38'), sand = C('#e0c98c'), wet = C('#b79f6c'), dirt = C('#8f6b43'), rockA = C('#7a7468'), rockB = C('#4f4c52'), snow = C('#eef2f6'), bed = C('#2f6f86');
+  const MIST = C('#e3ebee'), gA = C('#5f9a3d'), gB = C('#79b24a'), gC = C('#4d8a38'), sand = C('#e0c98c'), wet = C('#b79f6c'), dirt = C('#8f6b43'), rockA = C('#7a7468'), rockB = C('#4f4c52'), snow = C('#eef2f6'), bed = C('#2f6f86');
   const tmp = new THREE.Color();
   const heights = new Float32Array(pos.count);
   for (let i = 0; i < pos.count; i++) {
@@ -63,6 +68,7 @@ export function buildTerrain(map) {
       if (h > 6.0) tmp.lerp(snow, Math.min(1, (h - 6.0) * 1.2)); else if (h < 2.2) tmp.lerp(gC, Math.max(0, (2.2 - h) * 0.25));
     }
     const lk = ledge(u, v); if (lk > 0.05) tmp.lerp(rockA, Math.min(0.85, lk * 0.9)).lerp(dirt, lk * 0.25);
+    const od = Math.hypot(Math.max(0, -u, u - MW), Math.max(0, -v, v - MH)), mk = Math.min(1, Math.max(0, (od - 1.5) / 13)); if (mk > 0) tmp.lerp(MIST, mk * mk * (3 - 2 * mk));
     col[i * 3] = tmp.r; col[i * 3 + 1] = tmp.g; col[i * 3 + 2] = tmp.b;
   }
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
@@ -71,19 +77,32 @@ export function buildTerrain(map) {
   mesh.receiveShadow = true;
 
   // eau
-  const wg = new THREE.PlaneGeometry(MW + 8, MH + 8, (MW + 8) * 2, (MH + 8) * 2); wg.rotateX(-Math.PI / 2); wg.translate(MW / 2, WATER_Y, MH / 2);
+  const wg = new THREE.PlaneGeometry(W, H, W * 2, H * 2); wg.rotateX(-Math.PI / 2); wg.translate(MW / 2, WATER_Y, MH / 2);
   const wcol = new Float32Array(wg.attributes.position.count * 3);
   const wp = wg.attributes.position; const base = new Float32Array(wp.count);
   const deep = C('#1f67ad'), shal = C('#5fc0d6');
   for (let i = 0; i < wp.count; i++) {
     const u = wp.getX(i), v = wp.getZ(i), w = samp(F.water, u, v), sh = samp(F.shallow, u, v);
     const t = Math.min(1, Math.max(0, (w - 0.3) * 1.5));
-    tmp.copy(shal).lerp(deep, Math.min(1, t * 1.1) * (1 - sh * 0.7)); wcol[i * 3] = tmp.r; wcol[i * 3 + 1] = tmp.g; wcol[i * 3 + 2] = tmp.b; base[i] = w;
+    tmp.copy(shal).lerp(deep, Math.min(1, t * 1.1) * (1 - sh * 0.7)); { const od = Math.hypot(Math.max(0, -u, u - MW), Math.max(0, -v, v - MH)), mk = Math.min(1, Math.max(0, (od - 1.5) / 13)); tmp.lerp(MIST, mk * mk * (3 - 2 * mk)); }
+    wcol[i * 3] = tmp.r; wcol[i * 3 + 1] = tmp.g; wcol[i * 3 + 2] = tmp.b; base[i] = w;
   }
   wg.setAttribute('color', new THREE.BufferAttribute(wcol, 3));
   const water = new THREE.Mesh(wg, new THREE.MeshPhongMaterial({ vertexColors: true, transparent: true, opacity: 0.86, shininess: 90, specular: 0x9fd8ff, flatShading: true }));
   const update = (t) => { for (let i = 0; i < wp.count; i++) wp.setY(i, WATER_Y + Math.sin(wp.getX(i) * 1.7 + t * 1.6) * 0.025 + Math.cos(wp.getZ(i) * 2.1 + t * 1.2) * 0.025); wp.needsUpdate = true; wg.computeVertexNormals(); };
 
+  // nappes de brume légères qui dérivent au-dessus de la plaine
+  const mist = new THREE.Group();
+  const tex = (() => { const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d'); x.clearRect(0, 0, 256, 256);
+    for (let i = 0; i < 46; i++) { const px = ((i * 97) % 256), py = ((i * 61 + 17) % 256), r = 26 + ((i * 13) % 40); for (const ox of [-256, 0, 256]) for (const oy of [-256, 0, 256]) { const g = x.createRadialGradient(px + ox, py + oy, 0, px + ox, py + oy, r); g.addColorStop(0, 'rgba(255,255,255,.55)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(px + ox - r, py + oy - r, r * 2, r * 2); } }
+    const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(5, 4); t.colorSpace = THREE.SRGBColorSpace; return t; })();
+  const layers = [];
+  [[0.7, 0.1, 0.012], [1.5, 0.08, -0.008], [2.6, 0.06, 0.005]].forEach(([y, op, sp], i) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshBasicMaterial({ map: tex.clone(), transparent: true, opacity: op, depthWrite: false, color: 0xf2f7fa, fog: false }));
+    m.material.map.needsUpdate = true; m.material.map.repeat.set(4 + i, 3 + i); m.rotation.x = -Math.PI / 2; m.position.set(MW / 2, y, MH / 2); m.renderOrder = 5 + i; mist.add(m); layers.push([m, sp, i]);
+  });
+  const baseUpdate = update;
   const heightAt = (x, z) => height(x, z);
-  return { mesh, water, update, heightAt, samp, F };
+  const fullUpdate = (t) => { baseUpdate(t); for (const [m, sp, i] of layers) { m.material.map.offset.set(t * sp, t * sp * 0.6 + i * 0.3); } };
+  return { mesh, water, mist, update: fullUpdate, heightAt, samp, F };
 }

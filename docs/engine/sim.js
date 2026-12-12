@@ -1,882 +1,658 @@
-import { buildWorld, findPath, PLACE_INFO } from './world.js';
-import { SEEDS, JOB_PLACE } from './agents.js';
+// Moteur de la colonie : dix colons arrivent au camp sans rien. Ils récoltent, construisent, produisent, vivent ensemble.
+import { generate, T, W, H, CAMP } from './mapgen.js';
+import { SEEDS, EXTRA, JOB_BONUS } from './agents.js';
+import { ITEM, FOOD, NODE_ITEM, NEEDS_TOOL, BUILD, GOALS, EVENTS, WORK_LABEL } from './defs.js';
+export { EVENTS };
 
 export const TICKS_PER_DAY = 144; // 1 tick = 10 minutes de jeu
-export const FOOD = { wheat: 10, bread: 35, fish: 25, meal: 50, berries: 15, ale: 8, wine: 5 };
-const DRINK_MOOD = { ale: 8, wine: 12, berries: 2 };
-export const BASE_PRICE = { wheat: 2, bread: 4, fish: 4, wood: 2, tool: 12, meal: 6, berries: 2, herb: 3, ale: 5, wine: 12, spice: 15, cloth: 10 };
-const MARKET_TARGET = { wheat: 12, bread: 8, fish: 8, wood: 12, tool: 3, meal: 4, berries: 6, herb: 4, ale: 6, wine: 4, spice: 3, cloth: 3 };
-const WORK_LABEL = { farm: 'Agriculture', pond: 'Pêche', forest: 'Bûcheronnage', bakery: 'Boulangerie', forge: 'Forge', tavern: 'Cuisine', church: 'Prière' };
-export const EVENTS = {
-  storm: { label: 'Tempête', icon: '⛈', dur: 30, text: "Une tempête éclate : travailler dehors (champs, étang, forêt) rend moitié moins." },
-  festival: { label: 'Fête sur la place', icon: '🎉', dur: 18, text: "C'est la fête au village ! Musique et réjouissances sur la place du puits : l'humeur y remonte vite." },
-  caravan: { label: 'Caravane marchande', icon: '🐪', dur: 72, text: "Une caravane d'étrangers s'installe au marché : épices, étoffes et vin rares à vendre, et ils achètent bien le pain et les outils." },
-  wolf: { label: 'Loup rôdeur', icon: '🐺', dur: 48, text: "On a vu un loup rôder près de la forêt : y travailler est dangereux." },
-  blight: { label: 'Mauvaise récolte', icon: '🥀', dur: 144, text: "Un mal frappe les cultures : les champs rendent moitié moins pendant un jour. Les prix du blé vont monter." },
-  harvest: { label: 'Récolte miraculeuse', icon: '🌾', dur: 72, text: "Récolte miraculeuse ! Les champs rendent le double." },
-  tax: { label: 'Impôt du seigneur', icon: '👑', dur: 84, text: "Le collecteur du seigneur exige 5 pièces d'or par habitant, à payer au marché (action pay_tax) avant ce soir, sous peine de sanctions et de honte." },
-  rumor: { label: 'Rumeur', icon: '🗣', dur: 1, text: '' },
-};
-const trimText = (t, n) => { t = String(t || '').replace(/\s+/g, ' ').trim(); if (t.length <= n) return t; const c = t.slice(0, n); const i = c.lastIndexOf(' '); return (i > n * 0.6 ? c.slice(0, i) : c).replace(/[,;:.\s-]+$/, '') + '…'; };
-const RECIPES = {
-  farm: [{ needs: {}, makes: { wheat: 2 } }],
-  pond: [{ needs: {}, makes: { fish: 1 } }],
-  forest: [{ needs: {}, makes: { wood: 2 } }],
-  bakery: [{ needs: { wheat: 2 }, makes: { bread: 2 } }],
-  forge: [{ needs: { wood: 2 }, makes: { tool: 1 } }],
-  tavern: [{ needs: { bread: 1 }, makes: { meal: 2 } }, { needs: { fish: 1 }, makes: { meal: 2 } }, { needs: { wheat: 2 }, makes: { ale: 2 } }],
-};
-const WORK_TICKS = 4;
+const CARRY = 12, SPEED = 2;
+const SOLID = new Set(['tree', 'rock', 'coal', 'iron', 'silver', 'gold']);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const dist = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+const cheb = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
 const rint = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+const trimText = (t, n) => { t = String(t || '').replace(/\s+/g, ' ').trim(); if (t.length <= n) return t; const c = t.slice(0, n); const i = c.lastIndexOf(' '); return (i > n * 0.6 ? c.slice(0, i) : c).replace(/[,;:.\s-]+$/, '') + '…'; };
+const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+const COMPASS = (dx, dy) => { const a = Math.atan2(dy, dx) * 180 / Math.PI; return ['est', 'sud-est', 'sud', 'sud-ouest', 'ouest', 'nord-ouest', 'nord', 'nord-est'][Math.round(((a + 360) % 360) / 45) % 8]; };
+const walkType = (t) => t === T.GRASS || t === T.SAND || t === T.DIRT || t === T.SHALLOW;
+const buildType = (t) => t === T.GRASS || t === T.SAND || t === T.DIRT;
 
+const def0 = (t) => BUILD[t].label.toLowerCase() + 's';
 export class Sim {
   constructor({ brain, maxConcurrent = 4, maxCalls = 2000, saved = null }) {
-    this.world = buildWorld();
-    this.brain = brain;
-    this.maxConcurrent = maxConcurrent;
-    this.maxCalls = maxCalls;
-    this.inflight = 0;
-    this.paused = false;
-    this.speed = 1;
-    if (saved) Object.assign(this, saved);
-    else this.fresh();
-    this.active ||= []; this.weather ||= 'clair'; this.dayStats ||= { talks: 0, trades: 0, crimes: 0, fights: 0, gifts: 0 };
-    for (const a of this.agents) {
-      a.thinking = false; if (a.act && a.act.type === 'think') a.act = null;
-      a.rep ??= 0; a.skill ||= {}; a.ambition ||= ''; a.secret ||= ''; a.rumor ||= ''; a.taxPaid ??= true;
-    }
+    this.map = generate();
+    this.brain = brain; this.maxConcurrent = maxConcurrent; this.maxCalls = maxCalls;
+    this.inflight = 0; this.paused = false; this.speed = 1;
+    if (saved && saved.v === 3) {
+      const { nodeState, ...rest } = saved; Object.assign(this, rest);
+      nodeState.forEach(([amt, regrow], i) => { this.map.nodes[i].amt = amt; this.map.nodes[i].regrow = regrow; });
+    } else this.fresh();
+    for (const a of this.agents) { a.thinking = false; if (a.act && a.act.type === 'think') a.act = null; a.path ||= []; }
+    this.rebuildGrid();
   }
 
   fresh() {
-    this.t = 36; // 6h du matin
-    this.nextId = 1;
-    this.events = [];
-    this.offers = [];
+    this.t = 36; this.nextId = 1; this.events = []; this.offers = []; this.active = []; this.weather = 'clair';
     this.stats = { calls: 0, tokensIn: 0, tokensOut: 0, errors: 0, fallbacks: 0 };
-    this.itemValue = { ...BASE_PRICE };
-    this.market = { gold: 400, stock: { wheat: 10, bread: 6, fish: 6, wood: 10, tool: 2, meal: 0, berries: 4, herb: 2, ale: 0, wine: 0, spice: 0, cloth: 0 } };
-    this.active = []; this.weather = 'clair'; this.dayStats = { talks: 0, trades: 0, crimes: 0, fights: 0, gifts: 0 };
-    this.agents = SEEDS.map((s) => {
-      const home = this.world.places[s.home];
-      return {
-        name: s.name, age: s.age, job: s.job, home: s.home, color: s.color, hair: s.hair,
-        traits: s.traits, bio: s.bio, ambition: s.ambition, secret: s.secret, rumor: s.rumor, rep: 0, skill: {}, taxPaid: true,
-        x: home.x, y: home.y, sat: rint(60, 90), energy: rint(70, 100), health: 100, mood: 60,
-        gold: s.gold, inv: { ...s.inv },
-        goal: s.ambition, thought: '', bubble: '', bubbleUntil: 0,
-        state: 'idle', act: null, path: [], pending: null, nextDecide: this.t, collapsed: 0,
-        inbox: [], memory: [], rel: JSON.parse(JSON.stringify(s.rel || {})), lastResult: '', thinking: false, wake: false,
-      };
-    });
-    this.log(`Le village s'éveille. Dix habitants, chacun avec ses ambitions et ses secrets.`, 'world', true);
+    this.dayStats = { talks: 0, trades: 0, crimes: 0, fights: 0, gifts: 0, built: 0 };
+    this.stock = { wood: 22, stone: 4, berries: 14, bread: 8, tool: 3, plank: 0 };
+    this.board = []; this.goalsDone = []; this.extra = EXTRA.map((e) => e.name); this.buildings = []; this.sites = 0;
+    for (const n of this.map.nodes) { n.amt = n.type === 'gone' ? 0 : n.max; n.regrow = 0; }
+    const c = CAMP;
+    this.buildings.push({ id: this.nextId++, type: 'camp', label: 'Camp', x: c.x - 2, y: c.y - 2, w: 5, h: 4, door: { x: c.x, y: c.y + 2 }, done: true, progress: 1, labor: 1 });
+    this.rebuildGrid();
+    this.agents = SEEDS.map((s, i) => this.makeAgent(s, i));
+    this.log("Dix colons débarquent dans une vallée sauvage. Un feu de camp, quelques tentes, un chariot : tout est à construire.", 'world', true);
+  }
+  makeAgent(s, i) {
+    const spots = []; for (let dy = -3; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) { const x = CAMP.x + dx, y = CAMP.y + dy; if (this.free(x, y) && Math.abs(dx) + Math.abs(dy) > 1) spots.push({ x, y }); }
+    const p = spots[(i * 7 + 3) % spots.length] || { x: CAMP.x, y: CAMP.y + 3 };
+    return { name: s.name, age: s.age, job: s.job, color: s.color, hair: s.hair, traits: s.traits, bio: s.bio, ambition: s.ambition, secret: s.secret, rumor: s.rumor,
+      x: p.x, y: p.y, fx: 0, fy: 1, sat: rint(65, 90), energy: rint(70, 100), health: 100, mood: 60, rep: 0, skill: {}, inv: {}, home: null,
+      goal: s.ambition, thought: '', bubble: '', bubbleUntil: 0, state: 'idle', act: null, path: [], pending: null, nextDecide: this.t + i % 4, collapsed: 0,
+      inbox: [], memory: [], rel: JSON.parse(JSON.stringify(s.rel || {})), lastResult: '', thinking: false, wake: false };
   }
 
   // ---------- utilitaires ----------
   get day() { return Math.floor(this.t / TICKS_PER_DAY) + 1; }
   get minutes() { return (this.t % TICKS_PER_DAY) * 10; }
   clockAt(t) { const m = (t % TICKS_PER_DAY) * 10; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; }
-  clock() {
-    const m = this.minutes;
-    return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
-  }
+  clock() { return this.clockAt(this.t); }
   stamp() { return `J${this.day} ${this.clock()}`; }
-  log(text, kind = 'info', hl = false) {
-    this.events.push({ id: this.nextId++, t: this.t, stamp: this.stamp(), text, kind, hl });
-    if (this.events.length > 400) this.events.splice(0, this.events.length - 400);
-  }
-  remember(a, text, imp = 0) {
-    a.memory.push({ s: this.stamp(), text, imp });
-    if (a.memory.length > 60) {
-      // on oublie d'abord les souvenirs peu importants
-      const i = a.memory.findIndex((m) => !m.imp);
-      a.memory.splice(i >= 0 ? i : 0, 1);
-    }
-  }
-  agent(name) {
-    if (!name) return null;
-    const n = String(name).toLowerCase().trim();
-    return (
-      this.agents.find((a) => a.name.toLowerCase() === n) ||
-      this.agents.find((a) => a.name.toLowerCase().includes(n) || n.includes(a.name.toLowerCase().split(' ').pop()))
-    );
-  }
-  placeAt(a) {
-    for (const p of Object.values(this.world.places)) if (dist(a, p) <= 1 && p.kind !== 'house') return p;
-    const h = this.world.places[a.home];
-    if (dist(a, h) <= 1) return h;
-    return null;
-  }
+  log(text, kind = 'info', hl = false) { this.events.push({ id: this.nextId++, t: this.t, stamp: this.stamp(), text, kind, hl }); if (this.events.length > 400) this.events.splice(0, this.events.length - 400); }
+  remember(a, text, imp = 0) { a.memory.push({ s: this.stamp(), text, imp }); if (a.memory.length > 60) { const i = a.memory.findIndex((m) => !m.imp); a.memory.splice(i >= 0 ? i : 0, 1); } }
+  agent(name) { if (!name) return null; const n = String(name).toLowerCase().trim(); return this.agents.find((a) => a.name.toLowerCase() === n) || this.agents.find((a) => a.name.toLowerCase().includes(n) || n.includes(a.name.toLowerCase().split(' ').pop())); }
   repLabel(r) { return r >= 20 ? 'respecté' : r <= -40 ? 'mal famé' : r <= -15 ? 'suspect' : ''; }
   hasEvent(type) { return this.active.some((e) => e.type === type); }
-  placeLabel(a) {
-    const p = this.placeAt(a);
-    if (p) return p.id === a.home ? 'ta maison' : p.label;
-    let best = null, bd = 99;
-    for (const q of Object.values(this.world.places)) {
-      const d = dist(a, q);
-      if (d < bd) { bd = d; best = q; }
-    }
-    return best ? `dehors, près de : ${best.label}` : 'dehors';
-  }
-  bumpRel(a, b, d) {
-    for (const [x, y] of [[a, b], [b, a]]) {
-      const r = (x.rel[y.name] ||= { aff: 0 });
-      r.aff = clamp(Math.round((r.aff + d) * 10) / 10, -100, 100);
-    }
-  }
-  relLabel(v) {
-    return v >= 40 ? 'très proche' : v >= 15 ? 'ami' : v > -15 ? 'connaissance' : v > -40 ? 'méfiant' : 'ennemi';
-  }
-  say(a, text, ms) {
-    a.bubble = trimText(text, 120);
-    a.bubbleUntil = this.t + (ms || Math.max(10, Math.ceil(a.bubble.length / 5)));
-  }
-  price(item) {
-    const base = this.itemValue[item] || 5;
-    const target = MARKET_TARGET[item] || 4;
-    const r = (this.market.stock[item] || 0) / target;
-    let mult = clamp(1.6 - 0.6 * r, 0.6, 2);
-    if (item === 'wheat' && this.hasEvent('blight')) mult *= 1.3;
-    const buy = Math.max(1, Math.round(base * mult));
-    const caravanBonus = this.hasEvent('caravan') && ['bread', 'tool', 'fish', 'wood'].includes(item) ? 1.3 : 1;
-    const sell = Math.max(1, Math.floor(base * mult * 0.7 * caravanBonus));
-    return { buy, sell };
-  }
-  prices() {
-    const out = {};
-    for (const k of Object.keys(MARKET_TARGET)) out[k] = { ...this.price(k), stock: this.market.stock[k] || 0 };
-    return out;
-  }
-  add(a, item, q) {
-    a.inv[item] = (a.inv[item] || 0) + q;
-    if (a.inv[item] <= 0) delete a.inv[item];
-  }
-  has(a, bundle) {
-    if ((bundle.gold || 0) > a.gold) return false;
-    return Object.entries(bundle.items || {}).every(([k, q]) => (a.inv[k] || 0) >= q);
-  }
-  move(from, to, bundle) {
-    from.gold -= bundle.gold || 0; to.gold += bundle.gold || 0;
-    for (const [k, q] of Object.entries(bundle.items || {})) { this.add(from, k, -q); this.add(to, k, q); }
-  }
-  bundleText(b) {
-    const parts = Object.entries(b.items || {}).map(([k, q]) => `${q} ${k}`);
-    if (b.gold) parts.push(`${b.gold} or`);
-    return parts.join(', ') || 'rien';
-  }
-  normBundle(o) {
-    const out = { gold: 0, items: {} };
-    if (!o || typeof o !== 'object') return out;
-    for (const [k, v] of Object.entries(o)) {
-      const q = Math.floor(Number(v));
-      if (!(q > 0) || q > 99) continue;
-      if (k === 'gold' || k === 'or') out.gold += q;
-      else out.items[String(k).toLowerCase().slice(0, 24)] = q;
-    }
-    return out;
-  }
+  bumpRel(a, b, d) { for (const [x, y] of [[a, b], [b, a]]) { const r = (x.rel[y.name] ||= { aff: 0 }); r.aff = clamp(Math.round((r.aff + d) * 10) / 10, -100, 100); } }
+  relLabel(v) { return v >= 40 ? 'très proche' : v >= 15 ? 'ami' : v > -15 ? 'connaissance' : v > -40 ? 'méfiant' : 'ennemi'; }
+  say(a, text, ms) { a.bubble = trimText(text, 120); a.bubbleUntil = this.t + (ms || Math.max(10, Math.ceil(a.bubble.length / 5))); }
+  count(type) { return this.buildings.filter((b) => b.type === type && b.done).length; }
+  invCount(a) { return Object.values(a.inv).reduce((s, v) => s + v, 0) - (a.inv.tool || 0); }
+  addInv(a, k, q) { a.inv[k] = (a.inv[k] || 0) + q; if (a.inv[k] <= 0) delete a.inv[k]; }
+  addStock(k, q) { this.stock[k] = Math.max(0, (this.stock[k] || 0) + q); }
+  foodStock() { return Object.keys(FOOD).reduce((s, k) => s + (this.stock[k] || 0), 0); }
+  storages() { return this.buildings.filter((b) => b.done && (b.type === 'camp' || b.type === 'storehouse')); }
+  bundleText(o) { const e = Object.entries(o || {}).filter(([, q]) => q > 0); return e.length ? e.map(([k, q]) => `${q} ${ITEM[k] || k}`).join(', ') : 'rien'; }
+  normBundle(o) { const r = {}; if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) { const key = this.itemKey(k), q = Math.floor(Number(v)); if (key && q > 0) r[key] = Math.min(q, 12); } return r; }
+  itemKey(k) { k = String(k).toLowerCase(); if (ITEM[k]) return k; return Object.keys(ITEM).find((i) => ITEM[i] === k || ITEM[i].startsWith(k)) || null; }
+  has(a, b) { return Object.entries(b).every(([k, q]) => (a.inv[k] || 0) >= q); }
 
-  // ---------- boucle ----------
+  // ---------- grille et chemins ----------
+  free(x, y) { return x >= 0 && y >= 0 && x < W && y < H && !this.blocked[y * W + x]; }
+  rebuildGrid() {
+    const b = (this.blocked = new Uint8Array(W * H));
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (!walkType(this.map.tiles[y][x])) b[y * W + x] = 1;
+    for (const n of this.map.nodes) if (SOLID.has(n.type) && n.amt > 0) b[n.y * W + n.x] = 1;
+    for (const q of this.buildings) for (let y = q.y; y < q.y + q.h; y++) for (let x = q.x; x < q.x + q.w; x++) b[y * W + x] = 1;
+  }
+  bfs(from, goal, max = 3500) {
+    const idx = (x, y) => y * W + x, prev = new Int32Array(W * H).fill(-2), q = [idx(from.x, from.y)]; prev[q[0]] = -1;
+    if (goal(from.x, from.y)) return [];
+    for (let h = 0; h < q.length && h < max; h++) {
+      const cx = q[h] % W, cy = (q[h] / W) | 0;
+      for (const [dx, dy] of DIRS) {
+        const nx = cx + dx, ny = cy + dy;
+        if (!this.free(nx, ny) || prev[idx(nx, ny)] !== -2) continue;
+        if (dx && dy && (!this.free(cx + dx, cy) || !this.free(cx, cy + dy))) continue;
+        prev[idx(nx, ny)] = q[h]; q.push(idx(nx, ny));
+        if (goal(nx, ny)) { const p = []; for (let k = idx(nx, ny); k !== -1; k = prev[k]) p.push({ x: k % W, y: (k / W) | 0 }); p.pop(); return p.reverse(); }
+      }
+    }
+    return null;
+  }
+  nodeNear(x, y, kind) { for (const [dx, dy] of DIRS) { const a = x + dx, b = y + dy; if (a < 0 || b < 0 || a >= W || b >= H) continue; const id = this.map.nodeAt[b][a]; if (id >= 0) { const n = this.map.nodes[id]; if (n.type === kind && n.amt > 0 && ((kind !== 'silver' && kind !== 'gold') || this.mineNear(n))) return n; } } return null; }
+  waterNear(x, y) { for (const [dx, dy] of DIRS.slice(0, 4)) { const a = x + dx, b = y + dy; if (a >= 0 && b >= 0 && a < W && b < H && this.map.tiles[b][a] === T.WATER) return true; } return false; }
+  buildingAt(x, y) { return this.buildings.find((b) => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h); }
+  building(ref) {
+    if (ref == null) return null; const id = Number(ref);
+    if (!Number.isNaN(id) && id > 0) { const b = this.buildings.find((x) => x.id === id); if (b) return b; }
+    const k = String(ref).toLowerCase().replace(/^#/, '');
+    const key = Object.keys(BUILD).find((t) => t === k || BUILD[t].label.toLowerCase().startsWith(k)) || (/camp/.test(k) ? 'camp' : /entrep|stock|depot|dépôt/.test(k) ? 'storehouse' : null);
+    return key ? this.buildings.filter((b) => b.type === key).sort((p, q) => (q.done - p.done)) [0] : null;
+  }
+  nearestBuilding(a, pred) { let best = null, bd = 1e9; for (const b of this.buildings) if (pred(b)) { const d = dist(a, b.door || b); if (d < bd) { bd = d; best = b; } } return best; }
+
+  // ---------- étapes ----------
   step() {
     this.t++;
-    if (this.t % TICKS_PER_DAY === 0) {
-      this.market.gold += 25;
-      this.chronicle();
-    }
+    if (this.t % 6 === 0) this.world();
     this.tickEvents();
-    this.offers = this.offers.filter((o) => o.status !== 'open' || this.t - o.t < 30);
     for (const a of this.agents) this.tickAgent(a);
     this.scheduleDecisions();
+    this.offers = this.offers.filter((o) => o.status === 'open' ? this.t - o.t < 30 : this.t - o.t < 60);
+    if (this.t % TICKS_PER_DAY === 0) this.newDay();
   }
-
-  // ---------- événements du village ----------
-  chronicle() {
-    const d = this.dayStats;
-    const rich = [...this.agents].sort((x, y) => y.gold - x.gold)[0];
-    const poor = [...this.agents].sort((x, y) => x.gold - y.gold)[0];
-    const mood = Math.round(this.agents.reduce((s, x) => s + x.mood, 0) / this.agents.length);
-    const rep = [...this.agents].sort((x, y) => y.rep - x.rep)[0];
-    const parts = [`${d.talks} conversations`, `${d.trades} échanges`];
-    if (d.crimes) parts.push(`${d.crimes} délit${d.crimes > 1 ? 's' : ''}`);
-    if (d.fights) parts.push(`${d.fights} bagarre${d.fights > 1 ? 's' : ''}`);
-    this.log(`📜 Chronique du jour ${this.day - 1} : ${parts.join(', ')}. Humeur moyenne ${mood}/100. Le plus riche : ${rich.name} (${rich.gold} or), le plus pauvre : ${poor.name} (${poor.gold} or).${rep.rep >= 5 ? ' Le plus respecté : ' + rep.name + '.' : ''}`, 'world', true);
-    this.dayStats = { talks: 0, trades: 0, crimes: 0, fights: 0, gifts: 0 };
+  world() {
+    let changed = false;
+    for (const n of this.map.nodes) if (n.type !== 'gone' && n.amt <= 0 && n.regrow && this.t >= n.regrow) { n.amt = n.max; n.regrow = 0; changed = true; }
+    if (changed) this.rebuildGrid();
+    const h = this.minutes / 60;
+    const dayLight = h >= 6 && h < 20; this.dayLight = dayLight;
+    // objectifs
+    for (const g of GOALS) { if (!this.goalsDone.includes(g.id) && g.ok(this)) { this.goalsDone.push(g.id); this.log(`🎯 Objectif atteint : ${g.text}`, 'goal', true); } }
   }
-  announce(text) {
-    for (const a of this.agents) {
-      a.inbox.push({ type: 'announce', text });
-      if (a.state !== 'sleeping') this.wakeFor(a);
-    }
+  get goal() { return GOALS.find((g) => !this.goalsDone.includes(g.id)) || null; }
+  get level() { const n = this.buildings.filter((b) => b.done && b.type !== 'camp').length; return n >= 24 ? 'Bourg' : n >= 14 ? 'Village' : n >= 6 ? 'Hameau' : 'Campement'; }
+  beds() { return this.buildings.filter((b) => b.done && b.type === 'hut').length * 2; }
+  assignHomes() {
+    const huts = this.buildings.filter((b) => b.done && b.type === 'hut');
+    for (const h of huts) h.occ = this.agents.filter((a) => a.home === h.id).length;
+    for (const a of this.agents) { if (a.home && huts.some((h) => h.id === a.home)) continue; a.home = null; const h = huts.find((q) => q.occ < 2); if (h) { a.home = h.id; h.occ++; this.remember(a, `Tu as une place dans la hutte #${h.id}.`); } }
   }
-  startEvent(type, quiet) {
-    const def = EVENTS[type];
-    if (!def || (type !== 'rumor' && this.hasEvent(type))) return false;
+  newDay() {
+    const d = this.day;
+    const mood = Math.round(this.agents.reduce((s, a) => s + a.mood, 0) / this.agents.length);
+    this.log(`📜 Jour ${d - 1} : ${this.agents.length} habitants, ${this.buildings.filter((b) => b.done && b.type !== 'camp').length} bâtiments, humeur moyenne ${mood}/100, vivres ${this.foodStock()}.`, 'chronicle', true);
+    this.dayStats = { talks: 0, trades: 0, crimes: 0, fights: 0, gifts: 0, built: 0 };
+    if (d >= 3 && this.extra.length && this.agents.length < 14 && this.beds() > this.agents.length && this.foodStock() >= 12) this.summon();
+    if (d >= 2 && Math.random() < 0.55) { const pool = ['storm', 'wolf', 'festival', 'harvest', 'blight', 'rumor', ...(this.count('storehouse') ? ['caravan'] : [])]; this.startEvent(pool[rint(0, pool.length - 1)]); }
+  }
+  summon(name) {
+    const nm = name || this.extra[0]; const i = this.extra.indexOf(nm); if (i < 0 || this.agents.length >= 16) return null;
+    this.extra.splice(i, 1); const s = EXTRA.find((e) => e.name === nm);
+    const a = this.makeAgent(s, this.agents.length); a.sat = 60; this.agents.push(a); this.assignHomes();
+    this.log(`🧳 ${a.name} (${a.job}) arrive au camp et demande à rejoindre la colonie !`, 'world', true);
+    for (const o of this.agents) if (o !== a) o.inbox.push({ type: 'say', from: a.name, text: `(un(e) nouveau(elle) arrive : ${a.job})` });
+    return a;
+  }
+  chronicle() {}
+  announce(text) { this.log(`📢 ${text}`, 'world', true); for (const a of this.agents) { a.inbox.push({ type: 'announce', text }); this.wakeFor(a); } }
+  startEvent(type) {
+    const def = EVENTS[type]; if (!def || (type !== 'rumor' && this.hasEvent(type))) return false;
     if (type === 'rumor') return this.startRumor();
-    this.active.push({ type, until: this.t + def.dur, label: def.label, icon: def.icon });
-    if (type === 'storm') this.weather = 'orage';
-    if (type === 'caravan') { for (const [k, q] of [['spice', 4], ['cloth', 5], ['wine', 4]]) this.market.stock[k] = (this.market.stock[k] || 0) + q; }
-    if (type === 'tax') for (const a of this.agents) a.taxPaid = false;
-    this.announce(def.text);
-    this.log(`${def.icon} ${def.label} — ${def.text}`, 'event', true);
-    return true;
+    if (type === 'caravan') { this.addStock('bread', 6); this.addStock('tool', 1); const g = this.stock.gold || 0, s = this.stock.silver || 0; if (g > 1) { this.addStock('gold', -(g - 1)); this.addStock('bread', 5 * (g - 1)); this.addStock('tool', 2 * (g - 1)); } if (s > 2) { this.addStock('silver', -(s - 2)); this.addStock('bread', 3 * (s - 2)); this.addStock('tool', s - 2); } }
+    if (type === 'harvest' || type === 'blight') {} if (type === 'storm') this.weather = 'orage';
+    this.active.push({ type, ...def, until: this.t + def.dur }); this.announce(`${def.icon} ${def.label} — ${def.text}`); return true;
   }
   startRumor() {
-    const c = this.agents[rint(0, this.agents.length - 1)];
-    const others = this.agents.filter((x) => x !== c);
-    const d = others[rint(0, others.length - 1)];
-    if (!c.rumor) return false;
-    d.inbox.push({ type: 'announce', text: `Une rumeur te parvient : ${c.name} ${c.rumor}. (Vrai ? Faux ? À toi d'en faire ce que tu veux.)` });
-    if (d.state !== 'sleeping') this.wakeFor(d);
-    this.remember(d, `Rumeur entendue sur ${c.name} : il/elle ${c.rumor}.`, 1);
-    this.log(`🗣 Une rumeur sur ${c.name} arrive aux oreilles de ${d.name}…`, 'event', true);
-    return true;
+    const a = this.agents[rint(0, this.agents.length - 1)], h = this.agents.filter((x) => x !== a);
+    const o = h[rint(0, h.length - 1)]; if (!a || !o || !a.rumor) return false;
+    o.inbox.push({ type: 'say', from: '(rumeur)', text: `On raconte que ${a.name} ${a.rumor}.` }); this.remember(o, `Tu as entendu dire que ${a.name} ${a.rumor}.`, 1); this.wakeFor(o);
+    this.log(`🗣 Une rumeur court sur ${a.name}.`, 'rumor', true); return true;
   }
   tickEvents() {
-    // fin des événements
-    for (const e of [...this.active]) {
-      if (this.t < e.until) continue;
-      this.active.splice(this.active.indexOf(e), 1);
-      if (e.type === 'storm') this.weather = 'clair';
-      if (e.type === 'tax') {
-        const bad = this.agents.filter((a) => !a.taxPaid);
-        for (const a of bad) { a.mood = clamp(a.mood - 8, 0, 100); a.rep = clamp(a.rep - 4, -100, 100); this.remember(a, `Tu n'as pas payé l'impôt du seigneur : honte et sanction.`, 2); a.taxPaid = true; }
-        this.log(bad.length ? `👑 Impôt : ${bad.map((a) => a.name).join(', ')} n'ont pas payé et sont sanctionnés.` : '👑 Impôt : tout le monde a payé. Le collecteur repart satisfait.', 'event', true);
-      } else this.log(`${e.icon} Fin : ${e.label}.`, 'event');
-    }
-    // tirage au sort de nouveaux événements (le matin et l'après-midi)
-    const m = this.t % TICKS_PER_DAY;
-    if ((m === 48 || m === 90) && this.t > 60 && Math.random() < 0.45) {
-      const pool = ['storm', 'festival', 'caravan', 'wolf', 'blight', 'harvest', 'tax', 'rumor', 'rumor', 'festival'];
-      this.startEvent(pool[rint(0, pool.length - 1)]);
-    }
+    const gone = this.active.filter((e) => this.t >= e.until); if (!gone.length) return;
+    for (const e of gone) { this.log(`${e.icon} Fin : ${e.label}.`, 'world'); if (e.type === 'storm') this.weather = 'clair'; }
+    this.active = this.active.filter((e) => this.t < e.until);
   }
   triggerEvent(type) { return this.startEvent(type); }
 
+  // ---------- vie des colons ----------
+  wakeFor(o) { o.wake = true; if (o.state === 'sleeping' && o.energy > 45 && o.collapsed === 0) { o.state = 'idle'; o.act = null; o.nextDecide = this.t; } else if (o.state === 'idle') o.nextDecide = this.t; }
+  sleepRate(a) { const b = a.home && this.buildings.find((x) => x.id === a.home); if (b && dist(a, b.door) <= 2) return 1.6; const c = this.buildings[0]; if (dist(a, c.door) <= 4) return 1.05; return 0.6; }
   tickAgent(a) {
-    if (this.hasEvent('festival')) {
-      const pl = this.world.places.plaza;
-      if (dist(a, pl) <= 3) { a.mood = clamp(a.mood + 1.4, 0, 100); a.sat = clamp(a.sat + 0.4, 0, 100); }
-    }
-    // besoins
+    const festival = this.hasEvent('festival'); if (festival && dist(a, this.buildings[0].door) <= 5) { a.mood = clamp(a.mood + 1.3, 0, 100); }
     a.sat = clamp(a.sat - 0.35, 0, 100);
     if (a.state !== 'sleeping') a.energy = clamp(a.energy - 0.45, 0, 100);
-    if (a.sat <= 0) a.health -= 0.8;
-    else if (a.sat > 30 && a.energy > 15) a.health = Math.min(100, a.health + 0.15);
-    const moodTarget = 25 + 0.3 * a.sat + 0.25 * a.energy + 0.15 * a.health;
+    if (a.sat <= 0) a.health -= 0.8; else if (a.sat > 30 && a.energy > 15) a.health = Math.min(100, a.health + 0.15);
+    const shelter = a.home ? 8 : 0, moodTarget = 22 + 0.3 * a.sat + 0.25 * a.energy + 0.15 * a.health + shelter + Math.min(10, this.count('tavern') * 4 + this.count('chapel') * 5);
     a.mood = clamp(a.mood + (moodTarget - a.mood) * 0.03, 0, 100);
     if (a.bubble && this.t >= a.bubbleUntil) a.bubble = '';
-
     if (a.health <= 0) return this.collapse(a, 'faim et épuisement');
-    if (a.collapsed > 0) {
-      a.collapsed--;
-      a.energy = clamp(a.energy + 2, 0, 100);
-      if (a.collapsed === 0) { a.state = 'idle'; a.nextDecide = this.t; }
-      return;
-    }
-    if (a.energy <= 0 && a.state !== 'sleeping') {
-      this.log(`${a.name} s'endort d'épuisement.`, 'life');
-      this.beginSleep(a, 30);
-      return;
-    }
-
+    if (a.collapsed > 0) { a.collapsed--; a.energy = clamp(a.energy + 2, 0, 100); if (a.collapsed === 0) { a.state = 'idle'; a.nextDecide = this.t; } return; }
+    if (a.energy <= 0 && a.state !== 'sleeping') { this.log(`${a.name} s'endort d'épuisement.`, 'life'); this.beginSleep(a, 30); return; }
     if (a.state === 'walking') {
-      const s = a.path.shift();
-      if (s) { a.x = s.x; a.y = s.y; }
-      if (!a.path.length) {
-        a.state = 'idle';
-        if (a.pending) { const p = a.pending; a.pending = null; this.start(a, p, true); }
-        else a.nextDecide = this.t;
-      }
+      for (let k = 0; k < SPEED && a.path.length; k++) { const s = a.path.shift(); a.fx = Math.sign(s.x - a.x); a.fy = Math.sign(s.y - a.y); a.x = s.x; a.y = s.y; this.wear(s.x, s.y); }
+      if (!a.path.length) { a.state = 'idle'; if (a.pending) { const p = a.pending; a.pending = null; this.start(a, p, true); } else a.nextDecide = this.t; }
     } else if (a.state === 'acting' || a.state === 'sleeping') {
-      if (a.state === 'sleeping') {
-        const home = this.placeAt(a)?.id === a.home;
-        a.energy = clamp(a.energy + (home ? 3.2 : 1.6), 0, 100);
-        if (a.energy >= 100 && a.act.left > 2) a.act.left = 2;
-      }
+      if (a.state === 'sleeping') { a.energy = clamp(a.energy + this.sleepRate(a), 0, 100); if (a.energy >= 100 && a.act.left > 2) a.act.left = 2; if (a.home) a.mood = clamp(a.mood + 0.1, 0, 100); }
       if (--a.act.left <= 0) this.finish(a);
     }
-    if (a.wake && a.state !== 'sleeping') {
-      a.wake = false;
-      if (a.state === 'acting' && a.act.left > 1) a.act.left = 1;
-    }
+    if (a.wake && a.state !== 'sleeping') { a.wake = false; if (a.state === 'acting' && a.act.left > 1 && ['wait', 'talk'].includes(a.act.type)) a.act.left = 1; }
   }
-
+  wear(x, y) { /* usure des sentiers : géré par la vue */ this.steps = (this.steps || 0) + 1; (this.trail ||= {})[y * W + x] = ((this.trail[y * W + x] || 0) + 1); }
   collapse(a, why) {
-    const home = this.world.places[a.home];
-    a.x = home.x; a.y = home.y; a.health = 35; a.sat = Math.max(a.sat, 35);
-    a.collapsed = 30; a.state = 'sleeping'; a.act = { type: 'sleep', left: 30, label: 'inconscient' };
-    a.path = []; a.pending = null;
-    this.log(`😵 ${a.name} s'effondre (${why}) et est ramené chez soi.`, 'alert', true);
-    this.remember(a, `Tu t'es effondré (${why}). Quelqu'un t'a ramené chez toi. Il faut mieux prendre soin de toi.`, 2);
+    const c = this.buildings[0].door; a.x = c.x; a.y = c.y; a.health = 35; a.sat = Math.max(a.sat, 35); a.collapsed = 30; a.state = 'sleeping'; a.act = { type: 'sleep', left: 30, label: 'inconscient' }; a.path = []; a.pending = null;
+    this.log(`😵 ${a.name} s'effondre (${why}) et est ramené au camp.`, 'alert', true); this.remember(a, `Tu t'es effondré (${why}). Mange et dors mieux.`, 2);
   }
-
   scheduleDecisions() {
     if (this.paused) return;
     for (const a of this.agents) {
       if (this.inflight >= this.maxConcurrent) break;
       if (a.state !== 'idle' || a.thinking || a.collapsed > 0 || this.t < a.nextDecide) continue;
-      if (this.stats.calls >= this.maxCalls) {
-        this.paused = true;
-        this.log(`Limite de ${this.maxCalls} appels atteinte : simulation mise en pause.`, 'alert');
-        return;
-      }
+      if (this.stats.calls >= this.maxCalls) { this.paused = true; this.log(`Limite de ${this.maxCalls} appels atteinte : simulation mise en pause.`, 'alert'); return; }
       this.requestDecision(a);
     }
   }
-
   async requestDecision(a) {
-    a.thinking = true;
-    this.inflight++;
+    a.thinking = true; this.inflight++;
     const ctx = this.promptFor(a);
     try {
       const { decision, usage, fallback, error } = await this.brain.decide(ctx, a, this);
       if (usage) { this.stats.calls++; this.stats.tokensIn += usage.in; this.stats.tokensOut += usage.out; }
       if (fallback) this.stats.fallbacks++;
       if (error) { this.stats.errors++; this.lastError = String(error).slice(0, 200); }
-      if (error && /OpenAI (400|401|403|404)/.test(error) && !this.paused) {
-        this.paused = true;
-        this.log('Le modèle OpenAI a refusé la requête (clé ou modèle invalide) : simulation en pause. Ouvre ⚙ pour corriger.', 'alert');
-      }
+      if (error && /OpenAI (400|401|403|404)/.test(error) && !this.paused) { this.paused = true; this.log('Le modèle OpenAI a refusé la requête (clé ou modèle invalide) : simulation en pause. Ouvre ⚙ pour corriger.', 'alert'); }
       if (a.state === 'idle' && a.collapsed === 0) {
         a.thought = String(decision.thought || '').slice(0, 220);
         if (decision.goal) a.goal = String(decision.goal).slice(0, 160);
         if (decision.remember) this.remember(a, String(decision.remember).slice(0, 200), 1);
         const bd = decision.bond;
-        if (bd && typeof bd === 'object') {
-          const o = this.agent(bd.to), type = String(bd.type || '').trim().slice(0, 24);
-          if (o && o !== a && type) {
-            const r = (a.rel[o.name] ||= { aff: 0 });
-            if (r.tag !== type) { r.tag = type; this.log(`💞 ${a.name} considère désormais ${o.name} comme : ${type}.`, 'bond', true); this.remember(a, `Tu considères ${o.name} comme : ${type}.`, 1); }
-          }
-        }
+        if (bd && typeof bd === 'object') { const o = this.agent(bd.to), type = String(bd.type || '').trim().slice(0, 24); if (o && o !== a && type) { const r = (a.rel[o.name] ||= { aff: 0 }); if (r.tag !== type) { r.tag = type; this.log(`💞 ${a.name} considère désormais ${o.name} comme : ${type}.`, 'bond', true); this.remember(a, `Tu considères ${o.name} comme : ${type}.`, 1); } } }
         this.start(a, decision, false);
       }
-    } catch (e) {
-      this.stats.errors++;
-      a.nextDecide = this.t + 2;
-    } finally {
-      a.thinking = false;
-      this.inflight--;
-    }
+    } catch (e) { this.stats.errors++; this.lastError = String(e.message || e).slice(0, 200); a.nextDecide = this.t + 2; }
+    finally { a.thinking = false; this.inflight--; }
   }
 
-  // ---------- prompt ----------
+  // ---------- informations pour le prompt ----------
+  nearestNode(a, kind) {
+    let best = null, bd = 1e9;
+    for (const n of this.map.nodes) if (n.type === kind && n.amt > 0) { if ((kind === 'silver' || kind === 'gold') && !this.mineNear(n)) continue; const d = Math.abs(n.x - a.x) + Math.abs(n.y - a.y); if (d < bd) { bd = d; best = n; } }
+    return best && { node: best, d: bd };
+  }
+  mineNear(n) { return this.buildings.some((b) => b.done && b.type === 'mine' && Math.hypot(b.x - n.x, b.y - n.y) <= 9); }
+  nearestWater(a) { let best = null, bd = 1e9; for (let y = Math.max(0, a.y - 14); y < Math.min(H, a.y + 15); y++) for (let x = Math.max(0, a.x - 14); x < Math.min(W, a.x + 15); x++) if (this.map.tiles[y][x] === T.WATER && this.free(...this.shoreOf(x, y)) ) { const d = Math.abs(x - a.x) + Math.abs(y - a.y); if (d < bd) { bd = d; best = { x, y }; } } return best && { node: best, d: bd }; }
+  shoreOf(x, y) { for (const [dx, dy] of DIRS.slice(0, 4)) if (this.free(x + dx, y + dy)) return [x + dx, y + dy]; return [-1, -1]; }
+  missingFor(type) { const c = BUILD[type].cost, m = []; for (const [k, q] of Object.entries(c)) if ((this.stock[k] || 0) < q) m.push(`${q - (this.stock[k] || 0)} ${ITEM[k]}`); return m; }
+  placeLabel(a) {
+    const b = this.buildingAt(a.x, a.y) || this.buildings.find((q) => q.door && cheb(a, q.door) <= 1);
+    if (b) return b.id === a.home ? 'ta hutte' : `devant ${this.label(b)}`;
+    const c = this.buildings[0]; return dist(a, c.door) <= 5 ? 'au camp' : `dehors (${COMPASS(a.x - c.door.x, a.y - c.door.y)} du camp, à ${dist(a, c.door)} cases)`;
+  }
+  label(b) { return `${b.type === 'camp' ? 'Camp' : BUILD[b.type].label} #${b.id}`; }
   promptFor(a) {
-    const near = this.agents
-      .filter((o) => o !== a && dist(a, o) <= 5)
-      .map((o) => `${o.name} (${o.job}${this.repLabel(o.rep) ? ', ' + this.repLabel(o.rep) : ''}, ${dist(a, o)} cases, ${o.act?.label || o.state})`);
-    const msgs = a.inbox.splice(0, 8).map((m) => {
-      if (m.type === 'offer') return `[offre #${m.id}] ${m.from} te propose : tu reçois ${m.give}, tu donnes ${m.want}.${m.text ? ' « ' + m.text + ' »' : ''}`;
-      if (m.type === 'heard') return `(tu entends ${m.from} dire à ${m.to} : « ${m.text} »)`;
-      if (m.type === 'announce') return `[annonce] ${m.text}`;
-      if (m.type === 'voice') return `(une intuition, une voix dans ta tête : « ${m.text} »)`;
-      return `${m.from} te dit : « ${m.text} »`;
-    });
-    for (const o of this.offers) {
-      if (o.status === 'open' && o.to === a.name && !msgs.some((x) => x.includes(`#${o.id}]`)))
-        msgs.push(`[offre #${o.id} en attente] ${o.from} : tu reçois ${this.bundleText(o.give)}, tu donnes ${this.bundleText(o.want)}.`);
+    const o = [];
+    const dir = (t) => `${t.d} cases ${COMPASS(t.node.x - a.x, t.node.y - a.y)}`;
+    o.push(`Jour ${this.day}, ${this.clock()}. Météo : ${this.weather}. ${this.active.map((e) => e.label).join(', ')}`.trim());
+    o.push(`Tu es ${a.name}, ${a.job}, ${a.age} ans. Traits : ${a.traits.join(', ')}. ${a.bio} Ambition : ${a.ambition} Secret : ${a.secret} But actuel : ${a.goal}.`);
+    o.push(`État : satiété ${Math.round(a.sat)}/100, énergie ${Math.round(a.energy)}, santé ${Math.round(a.health)}, humeur ${Math.round(a.mood)}. Lieu : ${this.placeLabel(a)}. ${a.home ? `Tu as un lit (hutte #${a.home}).` : 'Pas de lit : tu dors à la belle étoile.'}`);
+    o.push(`Tu portes : ${this.bundleText(a.inv)} (sac ${this.invCount(a)}/${CARRY}).${a.lastResult ? ' Dernier résultat : ' + a.lastResult : ''}`);
+    o.push(`Entrepôt commun : ${this.bundleText(this.stock)}.`);
+    const g = this.goal; if (g) { const need = BUILD[g.want[0]]; o.push(`Objectif du village : ${g.text}.${need ? ` ${need.label} coûte ${this.bundleText(need.cost)}${this.missingFor(g.want[0]).length ? ' ; il manque ' + this.missingFor(g.want[0]).join(', ') : ' (matériaux réunis)'}.` : ''}`); }
+    const bl = this.buildings.filter((b) => b.type !== 'camp').map((b) => `${this.label(b)} ${b.done ? 'terminé' : Math.round(b.progress / b.labor * 100) + '%'} (${dist(a, b.door)} cases)`);
+    o.push(`Bâtiments : camp#1 (${dist(a, this.buildings[0].door)} cases)${bl.length ? ', ' + bl.join(', ') : ''}.`);
+    const near = []; for (const [k, lab] of [['tree', 'arbres'], ['rock', 'pierre'], ['bush', 'baies'], ['coal', 'charbon'], ['iron', 'fer'], ['silver', 'argent'], ['gold', 'or']]) { const t = this.nearestNode(a, k); if (t) near.push(`${lab} ${dir(t)}`); } const w = this.nearestWater(a); if (w) near.push(`eau/poisson ${dir(w)}`);
+    o.push(`Ressources les plus proches : ${near.join(' ; ')}.`);
+    o.push(`Charbon/fer/argent/or : il faut un outil dans le sac (prends-en à l'entrepôt) ; argent et or exigent aussi une mine à proximité.`);
+    if (this.board.length) o.push(`Panneau d'affichage : ${this.board.slice(-4).map((n) => `${n.from} : « ${n.text} »`).join(' | ')}`);
+    o.push(`Habitants : ${this.agents.filter((x) => x !== a).map((x) => `${x.name} (${x.act?.label || x.state}, ${dist(a, x)} cases)`).join(' ; ')}.`);
+    const inbox = a.inbox.splice(0, 8); if (inbox.length) o.push(`Messages : ${inbox.map((m) => m.type === 'say' ? `${m.from} te dit « ${m.text} »` : m.type === 'heard' ? `Tu entends ${m.from} dire à ${m.to} « ${m.text} »` : m.type === 'offer' ? `OFFRE #${m.id} de ${m.from} : donne ${m.give} contre ${m.want}${m.text ? ' « ' + m.text + ' »' : ''}` : m.type === 'voice' ? `Une VOIX intérieure : « ${m.text} »` : `Annonce : ${m.text}`).join(' | ')}`);
+    const rel = Object.entries(a.rel).filter(([, r]) => Math.abs(r.aff) >= 8 || r.tag).slice(0, 6).map(([n, r]) => `${n} ${r.tag || this.relLabel(r.aff)} (${Math.round(r.aff)})`); if (rel.length) o.push(`Relations : ${rel.join(', ')}.`);
+    if (a.memory.length) o.push(`Souvenirs : ${a.memory.slice(-5).map((m) => m.text).join(' / ')}`);
+    const s = this.suggest(a); if (s) o.push(`Conseil de l'intendant (libre à toi de le suivre) : ${s.hint}`);
+    o.push('Que fais-tu maintenant ? Réponds par un objet JSON.');
+    return o.join('\n');
+  }
+
+  // intendant : propose une action utile à la colonie (sert au cerveau de secours et de conseil au LLM)
+  suggest(a) {
+    const st = this.stock, eating = this.foodStock();
+    const toolOk = (a.inv.tool || 0) > 0;
+    const site = this.buildings.find((b) => !b.done && this.agents.filter((x) => x !== a && x.act?.siteId === b.id).length < 3);
+    const CAP = { farm: 3, fishery: 2, sawmill: 2 };
+    const open = (t) => this.count(t) > 0 && this.agents.filter((x) => x !== a && x.act?.type === 'work' && x.act.btype === t).length < (CAP[t] || 1);
+    const pick = (action, hint, extra = {}) => ({ action: { action, ...extra }, hint });
+    if (this.invCount(a) >= 8) return pick('deposit', "Ton sac est presque plein : dépose à l'entrepôt.");
+    if (eating < this.agents.length * 2.5) {
+      if (open('farm')) return pick('work', 'Les vivres baissent : travaille à la ferme.', { at: 'farm', times: 5 });
+      if (open('fishery')) return pick('work', 'Les vivres baissent : pêche à la pêcherie.', { at: 'fishery', times: 5 });
+      const w = this.nearestNode(a, 'bush'); if (w) return pick('gather', 'Les vivres baissent : cueille des baies.', { what: 'berries', times: 3 });
+      return pick('gather', 'Les vivres baissent : pêche.', { what: 'fish', times: 4 });
     }
-    const rels = Object.entries(a.rel)
-      .sort((x, y) => Math.abs(y[1].aff) - Math.abs(x[1].aff)).slice(0, 6)
-      .map(([n, r]) => `${n}: ${this.relLabel(r.aff)} (${r.aff > 0 ? '+' : ''}${Math.round(r.aff)})${r.tag ? ' [' + r.tag + ']' : ''}`);
-    const imp = a.memory.filter((m) => m.imp).slice(-4);
-    const recent = a.memory.slice(-8);
-    const mem = [...new Map([...imp, ...recent].map((m) => [m.s + m.text, m])).values()].map((m) => `- ${m.s} ${m.text}`);
-    const pr = this.prices();
-    const prices = Object.entries(pr).map(([k, v]) => `${k} ${v.buy}/${v.sell} (stock ${v.stock})`).join(', ');
-    const inv = Object.entries(a.inv).map(([k, q]) => `${q} ${k}`).join(', ') || 'rien';
-    const hour = this.minutes / 60;
-    const phase = hour < 6 || hour >= 22 ? 'nuit' : hour < 9 ? 'matin' : hour < 18 ? 'journée' : 'soir';
-    return [
-      `Jour ${this.day}, ${this.clock()} (${phase}).`,
-      `Tu es ${a.name}, ${a.age} ans, ${a.job}. Traits : ${a.traits.join(', ')}. ${a.bio}`,
-      `Ton ambition profonde : ${a.ambition.replace(/\.$/, '')}. Ton secret : ${a.secret.replace(/\.$/, '')}. Ton but actuel : ${a.goal || '(aucun, à toi d\'en choisir un)'}`,
-      `Réputation au village : ${this.repLabel(a.rep) || 'neutre'}.${this.active.length ? ' Événements en cours : ' + this.active.map((e) => `${e.label} (jusqu'à ${this.clockAt(e.until)})`).join(', ') + '.' : ''}${this.hasEvent('tax') && !a.taxPaid ? ' TU DOIS ENCORE PAYER L\'IMPÔT (5 or, pay_tax au marché).' : ''}`,
-      `Satiété ${Math.round(a.sat)}/100, énergie ${Math.round(a.energy)}/100, santé ${Math.round(a.health)}/100, humeur ${Math.round(a.mood)}/100. Or : ${a.gold}. Inventaire : ${inv}.`,
-      `Lieu : ${this.placeLabel(a)}. Ta maison : ${a.home}.`,
-      `À proximité : ${near.join('; ') || 'personne'}.`,
-      msgs.length ? `Messages :\n${msgs.map((m) => '  ' + m).join('\n')}` : 'Aucun message.',
-      rels.length ? `Relations : ${rels.join('; ')}.` : 'Tu ne connais encore personne en profondeur.',
-      `Marché (achat/vente) : ${prices}.`,
-      mem.length ? `Souvenirs :\n${mem.join('\n')}` : 'Aucun souvenir marquant.',
-      a.lastResult ? `Résultat de ta dernière action : ${a.lastResult}` : '',
-      `Que fais-tu maintenant ?`,
-    ].filter(Boolean).join('\n');
+    if (site) return pick('construct', `Un chantier attend des bras : ${this.label(site)}.`, { id: site.id, times: 4 });
+    const g = this.goal, want = g && g.want[0];
+    const canBuild = (t) => { const have = this.buildings.filter((b) => b.type === t).length; return t === 'hut' ? have < 14 && (this.beds() < this.agents.length + 2 || this.count('hut') < 3) : have < ({ farm: 2, fishery: 1, mine: 1 }[t] || 1) || (t === 'farm' && have < 3 && this.agents.length >= 11); };
+    if (want && this.sites < 2 && canBuild(want) && !this.missingFor(want).length && this.siteFor(want)) return pick('build', `Les matériaux sont là : lance ${BUILD[want].label}.`, { type: want });
+    // sinon : récolter ce qui manque, ou produire
+    const need = {};
+    if (want) for (const [k, q] of Object.entries(BUILD[want].cost)) need[k] = q - (st[k] || 0);
+    const next = GOALS.filter((x) => !this.goalsDone.includes(x.id)).slice(0, 3);
+    for (const x of next) for (const [k, q] of Object.entries(BUILD[x.want[0]].cost)) if (!(k in need)) need[k] = Math.min(q, 14) - (st[k] || 0);
+    if (!this.count('tavern') && this.count('hut') >= 3) need.silver = Math.max(need.silver || 0, 1 - (st.silver || 0));
+    if (this.count('forge') && (st.tool || 0) < 3) { need.iron = Math.max(need.iron || 0, 2 - (st.iron || 0)); need.coal = Math.max(need.coal || 0, 1 - (st.coal || 0)); }
+    if (need.plank > 0 && open('sawmill') && (st.wood || 0) >= 3) return pick('work', 'Il manque des planches : scie du bois.', { at: 'sawmill', times: 4 });
+    if (open('sawmill') && (st.wood || 0) > 18 && (st.plank || 0) < 10) return pick('work', 'Le bois s\'accumule : fais des planches.', { at: 'sawmill', times: 4 });
+    if (open('bakery') && (st.wheat || 0) >= 2 && (st.bread || 0) < 14) return pick('work', 'Fais du pain avec le blé.', { at: 'bakery', times: 3 });
+    if (open('forge') && (st.tool || 0) < 4 && (((st.iron || 0) >= 2 && (st.coal || 0) >= 1) || ((st.wood || 0) >= 3 && (st.stone || 0) >= 2 && (st.tool || 0) < 2))) return pick('work', 'Forge des outils (ils se brisent vite).', { at: 'forge', times: 3 });
+    if (open('farm') && (st.wheat || 0) < 8) return pick('work', 'Les greniers manquent de blé : cultive.', { at: 'farm', times: 5 });
+    if (open('tavern') && ((st.bread || 0) + (st.fish || 0)) > 6 && (st.meal || 0) < 6) return pick('work', 'Prépare des repas à la taverne.', { at: 'tavern', times: 3 });
+    const order = Object.entries(need).filter(([, v]) => v > 0).sort((p, q) => q[1] - p[1]);
+    const bonusKind = { wheat: 'farm', wood: 'wood', fish: 'fish', stone: 'stone' }[JOB_BONUS[a.job]];
+    const kinds = { wood: 'wood', stone: 'stone', coal: 'coal', iron: 'iron', silver: 'silver', gold: 'gold' };
+    let cands = order.filter(([k]) => kinds[k]);
+    if (bonusKind && cands.length > 1 && Math.random() < 0.5) { const m = cands.find(([k]) => k === bonusKind); if (m) cands = [m, ...cands.filter((c) => c !== m)]; }
+    for (const [k] of cands) {
+      if (NEEDS_TOOL[k] && !toolOk) { if ((st.tool || 0) > 0 && this.invCount(a) < 6) return pick('take', `Il te faut un outil pour le ${ITEM[k]} : prends-en un à l'entrepôt.`, { item: 'tool', qty: 1 }); continue; }
+      const kind = k === 'wood' ? 'tree' : k === 'stone' ? 'rock' : k;
+      if (this.noway?.[k] > this.t) continue;
+      if (!this.nearestNode(a, kind)) {
+        if ((k === 'silver' || k === 'gold') && this.sites < 2 && !this.missingFor('mine').length && this.nearestNodeAny(kind)) return pick('build', `Pour ${ITEM[k]} il faut une mine proche du gisement.`, { type: 'mine', near: k });
+        continue;
+      }
+      return pick('gather', `Il manque du ${ITEM[k]} pour la suite : va en récolter.`, { what: k, times: k === 'wood' ? 5 : 4 });
+    }
+    return pick('gather', 'Fais des réserves de bois.', { what: 'wood', times: 5 });
+  }
+  nearestNodeAny(kind) { return this.map.nodes.find((n) => n.type === kind && n.amt > 0); }
+
+  // ---------- sites de construction ----------
+  anchorFor(type, near) {
+    const c = this.buildings[0].door, key = near || BUILD[type]?.anchor || 'camp';
+    if (typeof near === 'string' && this.agent(near)) { const o = this.agent(near); return { x: o.x, y: o.y }; }
+    if (key === 'camp') return c;
+    if (key === 'forest') { const t = this.map.nodes.filter((n) => n.type === 'tree' && n.amt > 0).sort((p, q) => dist(p, c) - dist(q, c)).slice(0, 25); return { x: Math.round(t.reduce((s, n) => s + n.x, 0) / t.length), y: Math.round(t.reduce((s, n) => s + n.y, 0) / t.length) }; }
+    if (key === 'water') { let best = c, bd = 1e9; for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) if (this.map.tiles[y][x] === T.WATER && this.free(...this.shoreOf(x, y))) { const d = Math.abs(x - c.x) + Math.abs(y - c.y); if (d < bd) { bd = d; best = { x, y }; } } return best; }
+    if (key === 'fields') { let best = c, bs = -1; for (let y = c.y - 10; y <= c.y + 10; y++) for (let x = c.x - 12; x <= c.x + 12; x++) if (x > 1 && y > 1 && x < W - 1 && y < H - 1) { let s = 0; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) s += this.map.fert[y + j][x + i]; s -= Math.hypot(x - c.x, y - c.y) * 0.05; if (s > bs && buildType(this.map.tiles[y][x])) { bs = s; best = { x, y }; } } return best; }
+    const kind = key === 'ore' ? 'silver' : key === 'rocks' ? 'rock' : key; const ns = this.map.nodes.filter((n) => n.type === kind && n.amt > 0).sort((p, q) => dist(p, c) - dist(q, c)); return ns[0] ? { x: ns[0].x, y: ns[0].y } : c;
+  }
+  siteFor(type, near) {
+    const d = BUILD[type], an = this.anchorFor(type, near); let best = null, bs = 1e9;
+    for (let y = an.y - 14; y <= an.y + 14; y++) for (let x = an.x - 14; x <= an.x + 14; x++) {
+      if (x < 2 || y < 2 || x + d.w >= W - 2 || y + d.h + 1 >= H - 2) continue;
+      let ok = true;
+      for (let j = -1; j <= d.h && ok; j++) for (let i = -1; i <= d.w && ok; i++) {
+        const px = x + i, py = y + j, inside = i >= 0 && j >= 0 && i < d.w && j < d.h;
+        if (inside) { if (!buildType(this.map.tiles[py][px])) ok = false; const id = this.map.nodeAt[py][px]; if (id >= 0 && this.map.nodes[id].amt > 0 && this.map.nodes[id].type !== 'bush') ok = false; if (id >= 0 && this.map.nodes[id].type === 'bush' && this.map.nodes[id].amt > 0) ok = false; }
+        if (this.buildingAt(px, py)) ok = false;
+      }
+      const door = { x: x + Math.floor(d.w / 2), y: y + d.h };
+      if (!ok || !walkType(this.map.tiles[door.y][door.x]) || this.blocked[door.y * W + door.x]) continue;
+      if (type === 'fishery') { let w = false; for (let j = -3; j <= d.h + 3; j++) for (let i = -3; i <= d.w + 3; i++) { const a = x + i, b = y + j; if (a >= 0 && b >= 0 && a < W && b < H && this.map.tiles[b][a] === T.WATER) w = true; } if (!w) continue; }
+      let s = Math.hypot(x + d.w / 2 - an.x, y + d.h / 2 - an.y);
+      if (type === 'farm') s -= this.map.fert[y + 1][x + 1] * 6;
+      if (type === 'mine') { const n = this.nearestNodeAny(near === 'gold' ? 'gold' : near === 'silver' ? 'silver' : 'silver'); }
+      if (s < bs) { bs = s; best = { x, y, door }; }
+    }
+    return best;
   }
 
   // ---------- actions ----------
-  fail(a, msg) {
-    a.lastResult = `Échec : ${msg}`;
-    a.state = 'idle';
-    a.act = null;
-    a.nextDecide = this.t + 1;
+  soft(a, msg) { a.lastResult = msg; a.state = 'idle'; a.act = null; a.nextDecide = this.t; }
+  fail(a, msg) { a.lastResult = `Impossible : ${msg}.`; a.state = 'idle'; a.act = null; a.nextDecide = this.t + 1; this.remember(a, `Échec : ${msg}.`); }
+  setAct(a, type, left, label, extra = {}) { a.state = 'acting'; a.act = { type, left: Math.max(1, left), total: Math.max(1, left), label, ...extra }; }
+  walkTo(a, goal, pending, label) {
+    const p = this.bfs(a, goal); if (p === null) return false;
+    if (!p.length) { a.pending = null; this.start(a, pending, true); return true; }
+    a.path = p; a.state = 'walking'; a.pending = pending; a.walkLabel = label; a.act = { type: 'walk', left: 0, label: `va ${label}` }; return true;
   }
-  setAct(a, type, left, label, extra = {}) {
-    a.state = 'acting';
-    a.act = { type, left, label, ...extra };
-  }
-  walkTo(a, tx, ty, pending) {
-    const path = findPath(this.world, a.x, a.y, tx, ty);
-    if (!path) return false;
-    a.path = path; a.pending = pending || null;
-    if (!path.length) { a.state = 'idle'; if (pending) { a.pending = null; this.start(a, pending, true); } return true; }
-    a.state = 'walking';
-    a.act = { type: 'go', label: pending ? `va vers ${pending.label || pending.action}` : 'marche' };
-    return true;
-  }
-  resolvePlace(a, id) {
-    if (!id) return null;
-    const k = String(id).toLowerCase().trim();
-    if (k === 'home' || k === 'maison' || k === 'chez moi') return this.world.places[a.home];
-    const p = this.world.places[k] || Object.values(this.world.places).find((q) => q.label.toLowerCase() === k || q.label.toLowerCase().includes(k));
-    return p || null;
-  }
-
   start(a, d, resumed) {
-    const act = String(d.action || 'wait').toLowerCase();
-    try {
-      const fn = this['do_' + act];
-      if (!fn) return this.fail(a, `action inconnue « ${act} »`);
-      fn.call(this, a, d, resumed);
-    } catch (e) {
-      this.fail(a, 'action impossible');
-    }
+    const name = String(d.action || d.type || 'wait').toLowerCase(), fn = this['do_' + name];
+    if (!fn) { a.lastResult = `Action inconnue « ${name} ».`; return this.setAct(a, 'wait', 1, 'hésite'); }
+    try { fn.call(this, a, d, resumed); } catch (e) { this.fail(a, 'action impossible (' + e.message + ')'); }
   }
-
-  do_wait(a, d) {
-    const n = clamp(Math.floor(Number(d.ticks) || 2), 1, 8);
-    this.setAct(a, 'wait', n, 'observe, attend');
-    a.lastResult = '';
-  }
-
-  do_go(a, d) {
-    let tx, ty, name;
-    const p = this.resolvePlace(a, d.to);
-    if (p) { tx = p.x; ty = p.y; name = p.label; }
-    else {
-      const o = this.agent(d.to);
-      if (!o) return this.fail(a, `destination inconnue « ${d.to} »`);
-      tx = o.x; ty = o.y; name = o.name;
-    }
-    if (a.x === tx && a.y === ty) { a.lastResult = `Tu es déjà à ${name}.`; return this.setAct(a, 'wait', 1, 'sur place'); }
-    if (!this.walkTo(a, tx, ty)) return this.fail(a, 'aucun chemin');
-    a.act.label = `va vers ${name}`;
-    a.lastResult = `Tu marches vers ${name}.`;
-  }
-
-  do_sleep(a, d) { this.beginSleep(a, clamp(Math.floor(Number(d.ticks) || 36), 4, 60)); }
-  beginSleep(a, n) {
-    a.state = 'sleeping';
-    a.act = { type: 'sleep', left: n, label: 'dort' };
-    a.path = []; a.pending = null;
-    this.say(a, 'Zzz…', n);
-    a.lastResult = '';
-  }
-
-  do_eat(a, d) {
-    const item = String(d.item || '').toLowerCase();
-    if (!FOOD[item]) return this.fail(a, `${item || 'cela'} ne se mange pas`);
-    if (!(a.inv[item] > 0)) return this.fail(a, `tu n'as pas de ${item}`);
-    this.add(a, item, -1);
-    a.sat = clamp(a.sat + FOOD[item], 0, 100);
-    if (DRINK_MOOD[item]) a.mood = clamp(a.mood + DRINK_MOOD[item], 0, 100);
-    this.setAct(a, 'eat', 1, `${DRINK_MOOD[item] > 3 ? 'boit' : 'mange'} (${item})`);
-    a.lastResult = `Tu as mangé du ${item}. Satiété ${Math.round(a.sat)}.`;
-  }
-
-  do_work(a, d, resumed) {
-    const place = this.resolvePlace(a, d.at) || this.placeAt(a);
-    if (!place || !PLACE_INFO[place.id] || !PLACE_INFO[place.id].work) return this.fail(a, 'on ne peut pas travailler ici (indique "at": farm, pond, forest, bakery, forge, tavern, market ou church)');
-    if (dist(a, place) > 1) {
-      if (resumed) return this.fail(a, 'impossible de rejoindre le lieu de travail');
-      if (!this.walkTo(a, place.x, place.y, { ...d, action: 'work', at: place.id, label: place.label })) return this.fail(a, 'aucun chemin');
-      return;
-    }
-    if (place.id === 'market') return this.fail(a, 'au marché, utilise buy / sell');
-    if (place.id === 'church') {
-      this.setAct(a, 'work', WORK_TICKS, 'prie et bénit', { place: 'church' });
-      return;
-    }
-    const recipes = RECIPES[place.id];
-    const rec = recipes.find((r) => this.has(a, { items: r.needs }));
-    if (!rec) return this.fail(a, `il te manque des ingrédients (${recipes.map((r) => this.bundleText({ items: r.needs })).join(' ou ')})`);
-    this.setAct(a, 'work', WORK_TICKS, `travaille (${place.label})`, { place: place.id, rec });
-  }
-
   finish(a) {
-    const act = a.act;
-    a.state = 'idle'; a.act = null; a.nextDecide = this.t;
-    if (act.type === 'work') this.finishWork(a, act);
-    else if (act.type === 'sleep') { a.lastResult = `Tu t'es réveillé (énergie ${Math.round(a.energy)}).`; this.say(a, '', 0); a.bubble = ''; }
-    else if (act.type === 'free') this.finishFree(a, act);
+    const act = a.act; a.act = null; a.state = 'idle'; a.nextDecide = this.t;
+    const fn = this['end_' + act.type]; if (fn) fn.call(this, a, act);
   }
-
-  finishWork(a, act) {
-    if (act.place === 'church') {
-      for (const o of this.agents) if (dist(a, o) <= 3) o.mood = clamp(o.mood + 6, 0, 100);
-      a.lastResult = 'Tu as prié. Ceux qui étaient proches se sentent apaisés.';
-      this.remember(a, `Tu as prié à l'église.`);
+  do_wait(a, d) { this.setAct(a, 'wait', clamp(Math.floor(Number(d.ticks) || 2), 1, 6), 'attend et observe'); }
+  goalFor(a, to) {
+    const t = String(to || '').toLowerCase().trim();
+    if (!t) return null;
+    const b = this.building(t) || (/camp|entrep|stock|d[ée]p[ôo]t|maison|hutte$/.test(t) && !this.building(t) ? this.storages()[0] : null);
+    if (/^(camp|entrep|stock)/.test(t) && !this.building(t)) { const s = this.nearestBuilding(a, (q) => this.storages().includes(q)); if (s) return { goal: (x, y) => x === s.door.x && y === s.door.y, label: this.label(s) }; }
+    if (b && b.door) return { goal: (x, y) => cheb({ x, y }, b.door) <= (b.type === 'camp' ? 1 : 0), label: this.label(b) };
+    const kinds = { bois: 'tree', foret: 'tree', forêt: 'tree', wood: 'tree', arbre: 'tree', pierre: 'rock', rocher: 'rock', stone: 'rock', carriere: 'rock', baies: 'bush', berries: 'bush', charbon: 'coal', coal: 'coal', fer: 'iron', iron: 'iron', argent: 'silver', silver: 'silver', or: 'gold', gold: 'gold' };
+    if (kinds[t]) { const k = kinds[t]; return { goal: (x, y) => !!this.nodeNear(x, y, k), label: `vers les ${t}` }; }
+    if (/eau|poisson|rivi|etang|étang|lac|water|fish/.test(t)) return { goal: (x, y) => this.waterNear(x, y), label: "au bord de l'eau" };
+    const o = this.agent(t); if (o) return { goal: (x, y) => cheb({ x, y }, o) <= 1, label: `vers ${o.name}` };
+    const m = t.match(/^(\d+)\s*[,;]\s*(\d+)$/); if (m) return { goal: (x, y) => x === +m[1] && y === +m[2], label: 'là-bas' };
+    return null;
+  }
+  do_go(a, d, resumed) {
+    const g = this.goalFor(a, d.to); if (!g) return this.fail(a, `destination inconnue « ${d.to} »`);
+    if (resumed) { a.lastResult = `Tu es arrivé (${g.label}).`; return this.setAct(a, 'wait', 1, 'arrive'); }
+    if (!this.walkTo(a, g.goal, { action: 'go', to: d.to }, g.label)) return this.fail(a, 'aucun chemin');
+  }
+  toolBroken(a) { if (!(a.inv.tool > 0)) return; if (Math.random() < 0.22) { this.addInv(a, 'tool', -1); a.lastResult += ' Ton outil se brise !'; } }
+  do_gather(a, d, resumed) {
+    const w = String(d.what || d.item || '').toLowerCase(), k = { wood: 'wood', bois: 'wood', stone: 'stone', pierre: 'stone', coal: 'coal', charbon: 'coal', iron: 'iron', fer: 'iron', silver: 'silver', argent: 'silver', gold: 'gold', or: 'gold', berries: 'berries', baies: 'berries', fish: 'fish', poisson: 'fish' }[w];
+    if (!k) return this.fail(a, `on ne récolte pas « ${w} » (bois, pierre, charbon, fer, argent, or, baies, poisson)`);
+    if (this.invCount(a) >= CARRY) return this.fail(a, 'ton sac est plein : dépose à l\'entrepôt');
+    if (NEEDS_TOOL[k] && !(a.inv.tool > 0)) return this.fail(a, `il te faut un outil dans le sac pour le ${ITEM[k]} (prends-en un à l'entrepôt)`);
+    const times = clamp(Math.floor(Number(d.times) || 4), 1, 8);
+    if (k === 'fish') {
+      if (resumed && this.waterNear(a.x, a.y)) return this.setAct(a, 'gather', times, 'pêche', { kind: k, anim: 'fish' });
+      if (!this.walkTo(a, (x, y) => this.waterNear(x, y), { action: 'gather', what: 'fish', times }, "au bord de l'eau")) return this.fail(a, "aucun point d'eau accessible");
       return;
     }
-    const skilled = JOB_PLACE[a.job] === act.place;
-    const rec = act.rec;
-    if (!this.has(a, { items: rec.needs })) return this.fail(a, 'ingrédients épuisés');
-    for (const [k, q] of Object.entries(rec.needs)) this.add(a, k, -q);
-    // compétence : un niveau tous les 6 travaux, bonus de rendement aux niveaux 2 et 4
-    const before = Math.min(5, Math.floor((a.skill[act.place] || 0) / 6));
-    a.skill[act.place] = (a.skill[act.place] || 0) + 1;
-    const level = Math.min(5, Math.floor(a.skill[act.place] / 6));
-    if (level > before) { this.remember(a, `Tu progresses : ${WORK_LABEL[act.place]} niveau ${level}.`, 1); this.log(`${a.name} progresse : ${WORK_LABEL[act.place]} niveau ${level}.`, 'work', level >= 3); }
-    const bonus = skilled ? (level >= 4 ? 2 : level >= 2 ? 1 : 0) : 0;
-    const outdoor = ['farm', 'pond', 'forest'].includes(act.place);
-    let mult = 1;
-    if (outdoor && this.hasEvent('storm')) mult *= 0.5;
-    if (act.place === 'farm' && this.hasEvent('blight')) mult *= 0.5;
-    if (act.place === 'farm' && this.hasEvent('harvest')) mult *= 2;
-    const made = [];
-    let first = true;
-    for (const [k, q] of Object.entries(rec.makes)) {
-      let n = q;
-      if (!skilled) n = Math.max(1, Math.floor(q / 2));
-      else if (act.place === 'pond' && Math.random() < 0.5) n += 1;
-      if (first) { n += bonus; first = false; }
-      n = Math.max(1, Math.round(n * mult));
-      this.add(a, k, n);
-      made.push(`${n} ${k}`);
+    const nk = { wood: 'tree', stone: 'rock', berries: 'bush' }[k] || k;
+    if (resumed) { const n = this.nodeNear(a.x, a.y, nk); if (n) { a.fx = Math.sign(n.x - a.x); a.fy = Math.sign(n.y - a.y); return this.setAct(a, 'gather', times, { wood: 'coupe du bois', stone: 'taille la pierre', berries: 'cueille des baies' }[k] || `extrait du ${ITEM[k]}`, { kind: k, node: n.id, anim: k === 'wood' ? 'chop' : k === 'berries' ? 'pick' : 'mine' }); } return this.fail(a, `plus de ${ITEM[k]} ici`); }
+    if (!this.nearestNode(a, nk)) return this.fail(a, k === 'silver' || k === 'gold' ? `pas de gisement exploitable de ${ITEM[k]} (il faut une mine à proximité)` : `plus de ${ITEM[k]} accessible`);
+    if (!this.walkTo(a, (x, y) => !!this.nodeNear(x, y, nk), { action: 'gather', what: k, times }, `vers ${ITEM[k]}`)) { (this.noway ||= {})[k] = this.t + 40; return this.fail(a, `aucun chemin praticable vers le ${ITEM[k]}`); }
+  }
+  end_gather(a, act) {
+    const k = act.kind, node = act.node != null ? this.map.nodes[act.node] : null;
+    let per = { wood: 2, stone: 1, berries: 2, fish: 1, coal: 1, iron: 1, silver: 1, gold: 1 }[k];
+    if (a.inv.tool > 0 && ['wood', 'stone'].includes(k)) per += 1;
+    if (JOB_BONUS[a.job] === k) per += 1;
+    const lvl = Math.floor((a.skill[k] || 0) / 6); if (lvl >= 2) per += 1;
+    if (this.weather === 'orage') per = Math.max(1, Math.floor(per / 2));
+    let n = 0;
+    const ticks = act.total || 1; for (let i = 0; i < ticks; i++) n += k === 'fish' ? (Math.random() < 0.65 + (JOB_BONUS[a.job] === 'fish' ? 0.3 : 0) ? 1 + (JOB_BONUS[a.job] === 'fish' ? 1 : 0) : 0) : per;
+    const space = CARRY - this.invCount(a); n = Math.min(n, space); if (node) n = Math.min(n, node.amt);
+    if (this.hasEvent('wolf') && ['wood', 'berries'].includes(k) && Math.random() < 0.18) { a.health -= 14; this.log(`🐺 Un loup attaque ${a.name} !`, 'alert', true); this.remember(a, 'Un loup t\'a mordu en forêt.', 2); }
+    if (n > 0) { this.addInv(a, k, n); a.skill[k] = (a.skill[k] || 0) + 1; }
+    if (node) { node.amt -= n; if (node.amt <= 0) { node.regrow = node.type === 'tree' ? this.t + 288 : node.type === 'bush' ? this.t + 72 : 0; this.rebuildGrid(); } }
+    a.lastResult = n > 0 ? `Tu as récolté ${n} ${ITEM[k]} (sac ${this.invCount(a)}/${CARRY}).` : `Tu n'as rien récolté.`;
+    if (NEEDS_TOOL[k]) this.toolBroken(a);
+  }
+  do_deposit(a, d, resumed) {
+    const s = this.nearestBuilding(a, (q) => this.storages().includes(q));
+    if (!s) return this.fail(a, "aucun entrepôt");
+    if (!resumed && cheb(a, s.door) > 1) { if (!this.walkTo(a, (x, y) => x === s.door.x && y === s.door.y, { action: 'deposit' }, "à l'entrepôt")) this.fail(a, 'aucun chemin'); return; }
+    const moved = {}; for (const [k, q] of Object.entries(a.inv)) { if (k === 'tool') continue; const keep = FOOD[k] ? Math.min(q, 2) : 0; const m = q - keep; if (m > 0) { moved[k] = m; this.addStock(k, m); this.addInv(a, k, -m); } }
+    a.lastResult = Object.keys(moved).length ? `Tu as déposé ${this.bundleText(moved)}.` : 'Tu n\'avais rien à déposer.';
+    if (Object.keys(moved).length) this.log(`${a.name} dépose ${this.bundleText(moved)}.`, 'work');
+    this.setAct(a, 'drop', 1, 'dépose', { anim: 'carry' });
+  }
+  do_take(a, d, resumed) {
+    const k = this.itemKey(d.item), q = clamp(Math.floor(Number(d.qty) || 1), 1, 12);
+    if (!k) return this.fail(a, `objet inconnu « ${d.item} »`);
+    const s = this.nearestBuilding(a, (x) => this.storages().includes(x));
+    if (!resumed && cheb(a, s.door) > 1) { if (!this.walkTo(a, (x, y) => x === s.door.x && y === s.door.y, { action: 'take', item: k, qty: q }, "à l'entrepôt")) this.fail(a, 'aucun chemin'); return; }
+    const n = Math.min(q, this.stock[k] || 0, k === 'tool' ? 3 : CARRY - this.invCount(a));
+    if (n <= 0) return this.fail(a, `plus de ${ITEM[k]} en stock ou sac plein`);
+    this.addStock(k, -n); this.addInv(a, k, n); a.lastResult = `Tu prends ${n} ${ITEM[k]} à l'entrepôt.`; this.setAct(a, 'drop', 1, 'se sert', { anim: 'carry' });
+  }
+  do_build(a, d) {
+    const type = Object.keys(BUILD).find((t) => t === String(d.type).toLowerCase() || BUILD[t].label.toLowerCase() === String(d.type).toLowerCase());
+    if (!type) return this.fail(a, `bâtiment inconnu (${Object.keys(BUILD).join(', ')})`);
+    if (this.buildings.filter((b) => !b.done).length >= 3) return this.fail(a, 'trop de chantiers en cours : aidez à finir les chantiers existants (construct)');
+    const cap = { hut: 14, farm: 3, fishery: 2, mine: 2, tavern: 1, chapel: 1, forge: 1, bakery: 1, sawmill: 1, storehouse: 2 }[type] || 1, have = this.buildings.filter((b) => b.type === type).length;
+    if (have >= cap) return this.fail(a, `il y a déjà assez de ${def0(type)} (${have})`);
+    const miss = this.missingFor(type); if (miss.length) return this.fail(a, `il manque ${miss.join(', ')} à l'entrepôt pour ${BUILD[type].label}`);
+    const site = this.siteFor(type, d.near); if (!site) return this.fail(a, `aucun emplacement valable pour ${BUILD[type].label}`);
+    const def = BUILD[type]; for (const [k, q] of Object.entries(def.cost)) this.addStock(k, -q);
+    const b = { id: this.nextId++, type, label: def.label, x: site.x, y: site.y, w: def.w, h: def.h, door: site.door, done: false, progress: 0, labor: def.labor, by: a.name };
+    this.buildings.push(b); this.rebuildGrid(); this.sites++;
+    this.log(`🔨 ${a.name} trace le chantier : ${def.label} #${b.id} (${this.bundleText(def.cost)}).`, 'build', true);
+    this.remember(a, `Tu as lancé ${def.label} #${b.id}.`, 1);
+    this.do_construct(a, { id: b.id, times: 4 });
+  }
+  do_construct(a, d, resumed) {
+    const b = this.building(d.id); if (!b || b.done) return this.soft(a, 'Ce chantier est déjà terminé (ou n\'existe pas).');
+    const times = clamp(Math.floor(Number(d.times) || 4), 1, 8);
+    if (cheb(a, b.door) > 1) { if (resumed) return this.fail(a, 'impossible de rejoindre le chantier'); if (!this.walkTo(a, (x, y) => cheb({ x, y }, b.door) <= 1 && !this.blocked[y * W + x], { action: 'construct', id: b.id, times }, `au chantier ${this.label(b)}`)) this.fail(a, 'aucun chemin vers le chantier'); return; }
+    a.fx = Math.sign(b.x + b.w / 2 - a.x); a.fy = -1;
+    this.setAct(a, 'construct', times, `construit ${this.label(b)}`, { siteId: b.id, anim: 'build' });
+  }
+  end_construct(a, act) {
+    const b = this.buildings.find((x) => x.id === act.siteId); if (!b || b.done) return;
+    const bonus = ['stone', 'wood'].includes(JOB_BONUS[a.job]) ? 1.3 : 1; b.progress += act.total * bonus; a.skill.build = (a.skill.build || 0) + 1;
+    a.lastResult = `Tu as avancé ${this.label(b)} (${Math.min(100, Math.round(b.progress / b.labor * 100))}%).`;
+    if (b.progress >= b.labor) { b.done = true; b.progress = b.labor; this.sites = Math.max(0, this.sites - 1); this.dayStats.built++; this.assignHomes(); this.log(`🏠 ${this.label(b)} est terminé !`, 'build', true); for (const o of this.agents) this.remember(o, `${this.label(b)} est terminé.`, 1); if (b.type === 'tavern') this.log('🍺 La taverne ouvre ses portes : on y vient se détendre.', 'world', true); }
+  }
+  do_work(a, d, resumed) {
+    const b = this.building(d.at || d.place || d.building); if (!b || !b.done) return this.fail(a, `aucun bâtiment terminé « ${d.at} » pour y travailler`);
+    if (!['farm', 'fishery', 'sawmill', 'bakery', 'forge', 'tavern', 'chapel'].includes(b.type)) return this.fail(a, `on ne travaille pas dans ${BUILD[b.type]?.label || 'ce lieu'}`);
+    const times = clamp(Math.floor(Number(d.times) || 3), 1, 8);
+    if (cheb(a, b.door) > 1) { if (resumed) return this.fail(a, 'impossible de rejoindre ce lieu'); if (!this.walkTo(a, (x, y) => cheb({ x, y }, b.door) <= 1, { action: 'work', at: b.id, times }, `à ${this.label(b)}`)) this.fail(a, 'aucun chemin'); return; }
+    const anim = { farm: 'farm', fishery: 'fish', sawmill: 'chop', forge: 'craft', bakery: 'craft', tavern: 'craft', chapel: 'pray' }[b.type];
+    this.setAct(a, 'work', times, { farm: 'cultive', fishery: 'pêche', sawmill: 'scie du bois', bakery: 'cuit du pain', forge: 'forge', tavern: 'prépare des repas', chapel: 'prie' }[b.type], { bid: b.id, btype: b.type, anim });
+  }
+  end_work(a, act) {
+    const type = act.btype, st = this.stock, out = {}; const jb = JOB_BONUS[a.job];
+    const storm = this.weather === 'orage' && ['farm', 'fishery'].includes(type) ? 0.5 : 1, mult = type === 'farm' ? (this.hasEvent('blight') ? 0.5 : this.hasEvent('harvest') ? 2 : 1) : 1;
+    for (let i = 0; i < act.total; i++) {
+      if (type === 'farm') { const n = Math.max(1, Math.round((3 + (jb === 'wheat' ? 1 : 0)) * storm * mult)); this.addStock('wheat', n); out.wheat = (out.wheat || 0) + n; }
+      else if (type === 'fishery') { const n = Math.max(1, Math.round((2 + (jb === 'fish' ? 1 : 0)) * storm)); this.addStock('fish', n); out.fish = (out.fish || 0) + n; }
+      else if (type === 'sawmill') { if (st.wood >= 3) { this.addStock('wood', -3); this.addStock('plank', 2 + (jb === 'wood' ? 1 : 0)); out.plank = (out.plank || 0) + 2 + (jb === 'wood' ? 1 : 0); } else break; }
+      else if (type === 'bakery') { if (st.wheat >= 2) { this.addStock('wheat', -2); const n = 3 + (jb === 'bakery' ? 1 : 0); this.addStock('bread', n); out.bread = (out.bread || 0) + n; } else break; }
+      else if (type === 'forge') { if (!(st.iron >= 2 && st.coal >= 1) && st.wood >= 3 && st.stone >= 2) { this.addStock('wood', -3); this.addStock('stone', -2); this.addStock('tool', 1); out.tool = (out.tool || 0) + 1; } else if (st.iron >= 2 && st.coal >= 1) { this.addStock('iron', -2); this.addStock('coal', -1); const n = 2 + (jb === 'forge' ? 1 : 0); this.addStock('tool', n); out.tool = (out.tool || 0) + n; } else break; }
+      else if (type === 'tavern') { const src = st.bread >= 1 ? 'bread' : st.fish >= 1 ? 'fish' : null; if (src) { this.addStock(src, -1); this.addStock('meal', 2); out.meal = (out.meal || 0) + 2; } else break; }
+      else if (type === 'chapel') { for (const o of this.agents) o.mood = clamp(o.mood + 1.2, 0, 100); a.mood = clamp(a.mood + 2, 0, 100); }
     }
-    a.energy = clamp(a.energy - 4, 0, 100);
-    a.lastResult = `Tu as produit : ${made.join(', ')}.${mult < 1 ? ' (rendement réduit)' : mult > 1 ? ' (rendement doublé !)' : ''}`;
-    this.log(`${a.name} produit ${made.join(', ')} (${PLACE_INFO[act.place].label}).`, 'work');
-    if (act.place === 'forest' && this.hasEvent('wolf') && Math.random() < 0.3) {
-      a.health -= 15; a.mood = clamp(a.mood - 8, 0, 100);
-      this.remember(a, `Un loup t'a attaqué dans la forêt ! Tu es blessé.`, 2);
-      this.log(`🐺 Un loup attaque ${a.name} dans la forêt (-15 santé) !`, 'alert', true);
+    const key = { farm: 'wheat', fishery: 'fish', sawmill: 'sawmill', bakery: 'bakery', forge: 'forge', tavern: 'tavern', chapel: 'church' }[type]; a.skill[key] = (a.skill[key] || 0) + 1;
+    a.lastResult = Object.keys(out).length ? `Production livrée à l'entrepôt : ${this.bundleText(out)}.` : type === 'chapel' ? 'Tu as prié : le village se sent apaisé.' : `Tu n'as rien pu produire (il manque des matières à l'entrepôt).`;
+    if (Object.keys(out).length) this.log(`${a.name} produit ${this.bundleText(out)}.`, 'work');
+  }
+  do_eat(a, d, resumed) {
+    const pref = ['meal', 'bread', 'fish', 'wheat', 'berries'], want = d.item ? this.itemKey(d.item) : null;
+    let src = null, it = null;
+    for (const k of want && FOOD[want] ? [want, ...pref] : pref) if (a.inv[k] > 0) { src = 'inv'; it = k; break; }
+    if (!it) {
+      const s = this.nearestBuilding(a, (x) => this.storages().includes(x));
+      if (s && cheb(a, s.door) > 3) { if (resumed) return this.fail(a, 'rien à manger sur toi'); if (!this.walkTo(a, (x, y) => cheb({ x, y }, s.door) <= 1, { action: 'eat', item: d.item }, "à l'entrepôt")) this.fail(a, 'aucun chemin'); return; }
+      for (const k of pref) if (this.stock[k] > 0) { src = 'stock'; it = k; break; }
     }
+    if (!it) return this.fail(a, "il n'y a plus rien à manger !");
+    if (src === 'inv') this.addInv(a, it, -1); else this.addStock(it, -1);
+    a.sat = clamp(a.sat + FOOD[it], 0, 100); a.mood = clamp(a.mood + (it === 'meal' ? 4 : 1), 0, 100);
+    a.lastResult = `Tu manges ${ITEM[it]} (satiété ${Math.round(a.sat)}).`; this.setAct(a, 'eat', 1, `mange (${ITEM[it]})`, { anim: 'eat' });
   }
-
-  do_forage(a, d, resumed) {
-    const f = this.world.places.forest;
-    if (dist(a, f) > 1) {
-      if (resumed) return this.fail(a, 'impossible de rejoindre la forêt');
-      if (!this.walkTo(a, f.x, f.y, { ...d, action: 'forage', label: f.label })) return this.fail(a, 'aucun chemin');
-      return;
-    }
-    this.setAct(a, 'free', 3, 'cueille des baies et des herbes', { desc: 'cueillette', uses: {}, makes: {}, mood: 1, forage: true });
+  do_sleep(a, d, resumed) {
+    if (a.energy >= 90 && !resumed) return this.soft(a, "Tu n'es pas fatigué : impossible de te rendormir tout de suite.");
+    const n = clamp(Math.floor(Number(d.ticks) || 36), 4, 60), hut = a.home && this.buildings.find((b) => b.id === a.home);
+    const target = hut ? hut.door : this.buildings[0].door;
+    if (!resumed && cheb(a, target) > 2) { if (!this.walkTo(a, (x, y) => cheb({ x, y }, target) <= 1, { action: 'sleep', ticks: n }, hut ? 'à sa hutte' : 'au camp')) return this.beginSleep(a, n); return; }
+    this.beginSleep(a, n);
   }
-  do_heal(a, d, resumed) {
-    const o = this.nearTarget(a, d, resumed, 'target') || null;
-    if (!o) return;
-    if (!(a.inv.herb > 0)) return this.fail(a, `tu n'as pas d'herbe médicinale (herb) : cueille-en avec forage`);
-    this.add(a, 'herb', -1);
-    const heal = a.job === 'prêtre' ? 35 : 25;
-    o.health = clamp(o.health + heal, 0, 100); o.mood = clamp(o.mood + 4, 0, 100);
-    this.bumpRel(a, o, 6); a.rep = clamp(a.rep + 3, -100, 100);
-    this.remember(a, `Tu as soigné ${o.name}.`, 1); this.remember(o, `${a.name} t'a soigné(e). Tu lui es redevable.`, 1);
-    o.inbox.push({ type: 'say', from: a.name, text: '(te soigne avec des herbes)' }); this.wakeFor(o);
-    this.log(`${a.name} soigne ${o.name} avec des herbes (+${heal} santé).`, 'life', true);
-    this.setAct(a, 'talk', 2, `soigne ${o.name}`);
-    a.lastResult = `Tu as soigné ${o.name} (+${heal} santé).`;
-  }
-  do_pay_tax(a, d, resumed) {
-    if (!this.hasEvent('tax')) return this.fail(a, "il n'y a pas d'impôt à payer en ce moment");
-    if (a.taxPaid) return this.fail(a, 'tu as déjà payé');
-    if (!this.atMarket(a, d, resumed)) return;
-    if (a.gold < 5) return this.fail(a, `il te manque de l'or (5 requis, tu as ${a.gold})`);
-    a.gold -= 5; this.market.gold += 5; a.taxPaid = true; a.rep = clamp(a.rep + 1, -100, 100);
-    this.log(`👑 ${a.name} paie l'impôt du seigneur.`, 'event');
-    this.setAct(a, 'market', 1, "paie l'impôt");
-    a.lastResult = "Impôt payé (5 or).";
-  }
-
-  // --- parler ---
-  nearTarget(a, d, resumed, field = 'to') {
-    const o = this.agent(d[field]);
-    if (!o || o === a) { this.fail(a, `personne ne s'appelle « ${d[field]} »`); return null; }
-    if (dist(a, o) > 2) {
-      if (resumed) { this.fail(a, `${o.name} s'est éloigné(e)`); return null; }
-      if (!this.walkTo(a, o.x, o.y, { ...d, label: o.name })) { this.fail(a, 'aucun chemin'); return null; }
-      return null;
-    }
-    return o;
-  }
-  hearers(a, o, text) {
-    for (const h of this.agents) {
-      if (h !== a && h !== o && dist(h, a) <= 3 && h.state !== 'sleeping')
-        h.inbox.push({ type: 'heard', from: a.name, to: o.name, text: String(text).slice(0, 120) });
-    }
-  }
-  do_talk(a, d, resumed) {
-    const o = this.nearTarget(a, d, resumed);
-    if (!o) return;
-    const text = String(d.text || '…').slice(0, 220);
-    o.inbox.push({ type: 'say', from: a.name, text });
-    this.wakeFor(o);
-    this.say(a, text);
-    this.hearers(a, o, text);
-    this.bumpRel(a, o, 1); this.dayStats.talks++;
-    a.mood = clamp(a.mood + 1.5, 0, 100); o.mood = clamp(o.mood + 1.5, 0, 100);
-    this.remember(a, `Tu as dit à ${o.name} : « ${text.slice(0, 90)} »`);
-    this.remember(o, `${a.name} t'a dit : « ${text.slice(0, 90)} »`);
-    this.log(`${a.name} → ${o.name} : « ${trimText(text, 160)} »`, 'talk');
-    this.setAct(a, 'talk', 2, `parle à ${o.name}`);
-    a.lastResult = `Tu as parlé à ${o.name}.`;
-  }
-  wakeFor(o) {
-    o.wake = true;
-    if (o.state === 'sleeping' && o.energy > 45 && o.collapsed === 0) { o.state = 'idle'; o.act = null; o.nextDecide = this.t; }
-    else if (o.state === 'idle') o.nextDecide = this.t;
-  }
-
-  // --- échanges ---
-  do_offer(a, d, resumed) {
-    const o = this.nearTarget(a, d, resumed);
-    if (!o) return;
-    const give = this.normBundle(d.give), want = this.normBundle(d.want);
-    if (!this.has(a, give)) return this.fail(a, `tu n'as pas ce que tu proposes (${this.bundleText(give)})`);
-    const offer = { id: this.nextId++, from: a.name, to: o.name, give, want, t: this.t, status: 'open' };
-    this.offers.push(offer);
-    o.inbox.push({ type: 'offer', id: offer.id, from: a.name, give: this.bundleText(give), want: this.bundleText(want), text: d.text ? String(d.text).slice(0, 120) : '' });
-    this.wakeFor(o);
-    this.say(a, d.text || `Je te propose : ${this.bundleText(give)} contre ${this.bundleText(want)}.`);
-    this.log(`${a.name} propose à ${o.name} : ${this.bundleText(give)} contre ${this.bundleText(want)}.`, 'trade');
-    this.setAct(a, 'talk', 2, `propose un marché à ${o.name}`);
-    a.lastResult = `Offre #${offer.id} envoyée à ${o.name} (elle expire dans 5 heures de jeu).`;
-  }
-  findOffer(a, d) {
-    const id = Number(d.id);
-    return this.offers.find((x) => x.id === id && x.to === a.name && x.status === 'open');
-  }
-  do_accept(a, d) {
-    const of = this.findOffer(a, d);
-    if (!of) return this.fail(a, 'offre introuvable ou expirée');
-    const from = this.agent(of.from);
-    if (!this.has(from, of.give) || !this.has(a, of.want)) { of.status = 'void'; return this.fail(a, "l'un de vous n'a plus de quoi honorer l'offre"); }
-    if (dist(a, from) > 6) return this.fail(a, `${from.name} est trop loin pour échanger`);
-    this.move(from, a, of.give); this.move(a, from, of.want);
-    of.status = 'done'; this.dayStats.trades++;
-    this.bumpRel(a, from, 3);
-    this.log(`🤝 ${a.name} accepte l'offre de ${from.name} (${this.bundleText(of.give)} contre ${this.bundleText(of.want)}).`, 'trade', true);
-    this.remember(a, `Tu as conclu un échange avec ${from.name}.`);
-    this.remember(from, `${a.name} a accepté ton offre.`);
-    from.inbox.push({ type: 'say', from: a.name, text: '(il/elle accepte ton offre)' }); this.wakeFor(from);
-    this.setAct(a, 'talk', 1, 'conclut un échange');
-    a.lastResult = 'Échange conclu.';
-  }
-  do_refuse(a, d) {
-    const of = this.findOffer(a, d);
-    if (!of) return this.fail(a, 'offre introuvable ou expirée');
-    of.status = 'refused';
-    const from = this.agent(of.from);
-    from.inbox.push({ type: 'say', from: a.name, text: '(il/elle refuse ton offre)' }); this.wakeFor(from);
-    this.log(`${a.name} refuse l'offre de ${of.from}.`, 'trade');
-    this.setAct(a, 'talk', 1, 'refuse une offre');
-    a.lastResult = 'Offre refusée.';
-  }
-  do_give(a, d, resumed) {
-    const o = this.nearTarget(a, d, resumed);
-    if (!o) return;
-    const b = this.normBundle(d.give);
-    if (!this.has(a, b) || (!b.gold && !Object.keys(b.items).length)) return this.fail(a, `tu n'as pas ce que tu veux donner`);
-    this.move(a, o, b); this.dayStats.gifts++; a.rep = clamp(a.rep + 2, -100, 100);
-    this.bumpRel(a, o, 5 + Math.min(10, (b.gold + Object.values(b.items).reduce((s, v) => s + v, 0)) / 2));
-    o.inbox.push({ type: 'say', from: a.name, text: `(te donne ${this.bundleText(b)})${d.text ? ' ' + d.text : ''}` }); this.wakeFor(o);
-    this.remember(a, `Tu as donné ${this.bundleText(b)} à ${o.name}.`);
-    this.remember(o, `${a.name} t'a donné ${this.bundleText(b)}.`, 1);
-    this.log(`🎁 ${a.name} donne ${this.bundleText(b)} à ${o.name}.`, 'trade', true);
-    if (d.text) this.say(a, d.text);
-    this.setAct(a, 'talk', 1, `donne à ${o.name}`);
-    a.lastResult = `Tu as donné ${this.bundleText(b)} à ${o.name}.`;
-  }
-
-  // --- marché ---
-  atMarket(a, d, resumed) {
-    const m = this.world.places.market;
-    if (dist(a, m) > 1) {
-      if (resumed) { this.fail(a, 'impossible de rejoindre le marché'); return false; }
-      if (!this.walkTo(a, m.x, m.y, { ...d, label: 'le marché' })) this.fail(a, 'aucun chemin');
-      return false;
-    }
-    return true;
-  }
-  commission(value) {
-    const merchant = this.agents.find((x) => x.job === 'marchand' && dist(x, this.world.places.market) <= 3);
-    if (!merchant) return;
-    const c = Math.min(Math.ceil(value * 0.1), this.market.gold);
-    this.market.gold -= c; merchant.gold += c;
-  }
-  do_buy(a, d, resumed) {
-    if (!this.atMarket(a, d, resumed)) return;
-    const item = String(d.item || '').toLowerCase();
-    const qty = clamp(Math.floor(Number(d.qty) || 1), 1, 20);
-    const have = this.market.stock[item] || 0;
-    if (!have) return this.fail(a, `le marché n'a pas de ${item}`);
-    const n = Math.min(qty, have);
-    let cost = 0;
-    for (let i = 0; i < n; i++) { cost += this.price(item).buy; this.market.stock[item]--; }
-    if (cost > a.gold) { this.market.stock[item] += n; return this.fail(a, `trop cher : ${cost} or pour ${n} ${item}, tu as ${a.gold}`); }
-    a.gold -= cost; this.market.gold += cost; this.add(a, item, n);
-    this.commission(cost);
-    this.dayStats.trades++;
-    this.log(`${a.name} achète ${n} ${item} (${cost} or).`, 'trade');
-    this.setAct(a, 'market', 1, `achète ${n} ${item}`);
-    a.lastResult = `Tu as acheté ${n} ${item} pour ${cost} or.`;
-  }
-  do_sell(a, d, resumed) {
-    if (!this.atMarket(a, d, resumed)) return;
-    const item = String(d.item || '').toLowerCase();
-    const qty = clamp(Math.floor(Number(d.qty) || 1), 1, 20);
-    const n = Math.min(qty, a.inv[item] || 0);
-    if (!n) return this.fail(a, `tu n'as pas de ${item}`);
-    let gain = 0, sold = 0;
-    for (let i = 0; i < n; i++) {
-      const p = this.price(item).sell;
-      if (gain + p > this.market.gold) break;
-      gain += p; sold++; this.market.stock[item] = (this.market.stock[item] || 0) + 1;
-    }
-    if (!sold) return this.fail(a, 'le marché ne peut plus payer pour le moment');
-    this.market.gold -= gain; a.gold += gain; this.add(a, item, -sold);
-    this.commission(gain);
-    this.dayStats.trades++;
-    this.log(`${a.name} vend ${sold} ${item} (${gain} or).`, 'trade');
-    this.setAct(a, 'market', 1, `vend ${sold} ${item}`);
-    a.lastResult = `Tu as vendu ${sold} ${item} pour ${gain} or.`;
-  }
-
-  // --- côté obscur ---
-  witnesses(a, o) {
-    return this.agents.filter((w) => w !== a && w !== o && dist(w, a) <= 5 && w.state !== 'sleeping');
-  }
-  do_steal(a, d, resumed) {
-    const o = this.nearTarget(a, d, resumed, 'from');
-    if (!o) return;
-    const items = Object.keys(o.inv);
-    const item = d.item && o.inv[String(d.item).toLowerCase()] ? String(d.item).toLowerCase() : null;
-    const wantGold = !item && (d.gold || !items.length);
-    if (!item && !wantGold && !items.length) return this.fail(a, `${o.name} n'a rien à voler`);
-    let chance = 0.4 + (o.state === 'sleeping' ? 0.3 : 0);
-    const ok = Math.random() < chance;
-    const w = this.witnesses(a, o);
-    let loot = '';
-    if (ok) {
-      if (item || (!wantGold && items.length)) {
-        const k = item || items[rint(0, items.length - 1)];
-        this.move(o, a, { gold: 0, items: { [k]: 1 } });
-        loot = `1 ${k}`;
-      } else {
-        const g = Math.min(o.gold, rint(3, 12));
-        this.move(o, a, { gold: g, items: {} });
-        loot = `${g} or`;
-      }
-    }
-    const caught = !ok || (o.state !== 'sleeping' && Math.random() < 0.5);
-    this.dayStats.crimes++;
-    if (ok) this.log(`🦹 ${a.name} vole ${loot} à ${o.name}${caught ? ' et se fait repérer' : ''} !`, 'crime', true);
-    else this.log(`🦹 ${a.name} tente de voler ${o.name} mais échoue !`, 'crime', true);
-    this.remember(a, ok ? `Tu as volé ${loot} à ${o.name}.` : `Tu as tenté de voler ${o.name} et tu as échoué.`, 1);
-    if (caught) {
-      this.bumpRel(a, o, -25);
-      this.remember(o, `${a.name} a tenté de te voler ${ok ? '(et y est parvenu : ' + loot + ')' : ''} !`, 2);
-      o.inbox.push({ type: 'say', from: a.name, text: '(tu surprends cette personne la main dans ton sac)' }); this.wakeFor(o);
-    } else {
-      this.remember(o, `Tu constates qu'on t'a volé ${loot}. Tu ne sais pas qui.`, 2);
-    }
-    if (caught) a.rep = clamp(a.rep - 10, -100, 100);
-    for (const x of w) { a.rep = clamp(a.rep - 6, -100, 100); this.bumpRel(a, x, -12); this.remember(x, `Tu as vu ${a.name} voler ${o.name}.`, 2); this.wakeFor(x); }
-    a.lastResult = ok ? `Tu as volé ${loot} à ${o.name}${caught ? ' mais il/elle t\'a vu' : ' sans être vu'}.` : `Vol raté : ${o.name} t'a vu.`;
-    this.setAct(a, 'crime', 2, 'a l\'air louche');
-  }
-  do_fight(a, d, resumed) {
-    const o = this.nearTarget(a, d, resumed, 'target');
-    if (!o) return;
-    const dmgO = rint(6, 16), dmgA = o.state === 'sleeping' ? 0 : rint(3, 10);
-    o.health -= dmgO; a.health -= dmgA;
-    this.bumpRel(a, o, -25);
-    a.mood = clamp(a.mood - 4, 0, 100); o.mood = clamp(o.mood - 10, 0, 100);
-    this.dayStats.fights++; a.rep = clamp(a.rep - 6, -100, 100);
-    this.log(`💢 ${a.name} frappe ${o.name} (-${dmgO} santé)${dmgA ? `, qui riposte (-${dmgA})` : ''} !`, 'crime', true);
-    this.remember(a, `Tu t'es battu avec ${o.name}.`, 2);
-    this.remember(o, `${a.name} t'a attaqué !`, 2);
-    o.inbox.push({ type: 'say', from: a.name, text: '(te frappe)' }); this.wakeFor(o);
-    for (const x of this.witnesses(a, o)) { this.bumpRel(a, x, -10); this.remember(x, `Tu as vu ${a.name} frapper ${o.name}.`, 2); this.wakeFor(x); }
-    this.say(a, d.text || '!');
-    this.setAct(a, 'fight', 2, `se bat avec ${o.name}`);
-    a.lastResult = `Tu as frappé ${o.name} (il/elle perd ${dmgO} santé).`;
-  }
-
-  // --- liberté totale ---
-  do_free(a, d) {
-    const uses = this.normBundle(d.uses).items;
-    if (!this.has(a, { items: uses })) return this.fail(a, `tu n'as pas les matériaux (${this.bundleText({ items: uses })})`);
-    const n = clamp(Math.floor(Number(d.ticks) || 3), 1, 8);
-    const desc = String(d.description || 'fait quelque chose').slice(0, 140);
-    this.setAct(a, 'free', n, desc, { desc, uses, makes: this.normBundle(d.makes).items, mood: clamp(Math.round(Number(d.mood) || 0), -10, 10) });
-    if (d.text) this.say(a, d.text);
-    this.log(`${a.name} : ${desc}`, 'free');
-  }
-  finishFree(a, act) {
-    if (act.forage) {
-      const found = [];
-      if (Math.random() < 0.8) { const n = rint(1, 3); this.add(a, 'berries', n); found.push(`${n} berries`); }
-      if (Math.random() < 0.45) { this.add(a, 'herb', 1); found.push('1 herb'); }
-      a.lastResult = found.length ? `Tu as cueilli : ${found.join(', ')}.` : `Tu n'as rien trouvé.`;
-      if (this.hasEvent('wolf') && Math.random() < 0.25) { a.health -= 15; this.log(`🐺 Un loup attaque ${a.name} pendant la cueillette !`, 'alert', true); }
-      return;
-    }
-    if (!this.has(a, { items: act.uses })) { a.lastResult = `Tu n'as plus les matériaux pour : ${act.desc}`; return; }
-    for (const [k, q] of Object.entries(act.uses)) this.add(a, k, -q);
-    const made = [];
-    let total = 0;
-    for (const [k, q] of Object.entries(act.makes)) {
-      const n = Math.min(q, 3 - total);
-      if (n <= 0) break;
-      total += n;
-      this.add(a, k, n);
-      if (!this.itemValue[k]) this.itemValue[k] = 5;
-      made.push(`${n} ${k}`);
-    }
-    a.mood = clamp(a.mood + act.mood, 0, 100);
-    this.remember(a, `Tu as fait : ${act.desc}.`);
-    a.lastResult = `Terminé : ${act.desc}.${made.length ? ' Tu obtiens ' + made.join(', ') + '.' : ''}`;
+  beginSleep(a, n) { a.state = 'sleeping'; a.act = { type: 'sleep', left: n, label: 'dort' }; a.path = []; if (this.t - (a.lastSleepLog || -99) > 40) this.log(`💤 ${a.name} s'endort${a.home ? ' dans sa hutte' : ' à la belle étoile'}.`, 'life'); a.lastSleepLog = this.t; }
+  end_sleep(a) { a.lastResult = `Tu t'es réveillé (énergie ${Math.round(a.energy)}).`; }
+  end_wait() {}
+  end_drop() {}
+  end_eat() {}
+  end_talk() {}
+  end_crime() {}
+  end_fight() {}
+  end_free(a, act) {
+    if (act.uses && !this.has(a, act.uses)) { a.lastResult = `Tu n'as plus les matériaux pour : ${act.desc}`; return; }
+    for (const [k, q] of Object.entries(act.uses || {})) this.addInv(a, k, -q);
+    const made = []; let total = 0; for (const [k, q] of Object.entries(act.makes || {})) { const n = Math.min(q, 3 - total); if (n <= 0) break; total += n; this.addInv(a, k, n); made.push(`${n} ${ITEM[k]}`); }
+    a.mood = clamp(a.mood + (act.mood || 0), 0, 100); this.remember(a, `Tu as fait : ${act.desc}.`); a.lastResult = `Terminé : ${act.desc}.${made.length ? ' Tu obtiens ' + made.join(', ') + '.' : ''}`;
     if (made.length) this.log(`${a.name} crée ${made.join(', ')}.`, 'free');
   }
-
-  // --- interaction humaine ---
-  whisper(name, text) {
-    const a = this.agent(name);
-    if (!a) return false;
-    a.inbox.push({ type: 'voice', text: String(text).slice(0, 200) });
-    this.wakeFor(a);
-    this.log(`(Une voix murmure à ${a.name} : « ${String(text).slice(0, 120)} »)`, 'voice');
-    return true;
+  do_free(a, d) {
+    const uses = this.normBundle(d.uses), makes = this.normBundle(d.makes);
+    if (!this.has(a, uses)) return this.fail(a, `tu n'as pas les matériaux (${this.bundleText(uses)})`);
+    const n = clamp(Math.floor(Number(d.ticks) || 3), 1, 8), desc = String(d.description || 'fait quelque chose').slice(0, 140);
+    this.setAct(a, 'free', n, desc, { desc, uses, makes, mood: clamp(Math.round(Number(d.mood) || 0), -10, 10), anim: 'idle' });
+    if (d.text) this.say(a, d.text); this.log(`${a.name} : ${desc}`, 'free');
   }
+  do_post(a, d) {
+    const text = trimText(d.text, 90); if (!text) return this.fail(a, 'message vide');
+    this.board.push({ from: a.name, text, t: this.t }); this.board = this.board.filter((n) => this.t - n.t < TICKS_PER_DAY).slice(-5);
+    this.log(`📌 ${a.name} affiche : « ${text} »`, 'board', true); this.say(a, text); this.setAct(a, 'talk', 2, 'écrit un message', { anim: 'write' }); a.lastResult = 'Message affiché au camp.';
+  }
+  // --- social ---
+  nearTarget(a, d, resumed, field = 'to') {
+    const o = this.agent(d[field] || d.to || d.target || d.from);
+    if (!o || o === a) { this.fail(a, `personne ne s'appelle « ${d[field] || d.to} »`); return null; }
+    if (cheb(a, o) > 2) { const tries = (d._tries || 0) + 1; if (tries > 3) { this.soft(a, `${o.name} bouge trop, tu ne l'as pas rattrapé.`); return null; } if (!this.walkTo(a, (x, y) => cheb({ x, y }, o) <= 1, { ...d, _tries: tries }, `vers ${o.name}`)) this.fail(a, 'aucun chemin'); return null; }
+    return o;
+  }
+  hearers(a, o, text) { for (const h of this.agents) if (h !== a && h !== o && dist(h, a) <= 3 && h.state !== 'sleeping') h.inbox.push({ type: 'heard', from: a.name, to: o.name, text: String(text).slice(0, 120) }); }
+  do_talk(a, d, resumed) {
+    const o = this.nearTarget(a, d, resumed); if (!o) return;
+    const text = String(d.text || '…').slice(0, 220);
+    o.inbox.push({ type: 'say', from: a.name, text }); this.wakeFor(o); this.say(a, text); this.hearers(a, o, text);
+    this.bumpRel(a, o, 1); this.dayStats.talks++; a.mood = clamp(a.mood + 1.5, 0, 100); o.mood = clamp(o.mood + 1.5, 0, 100);
+    this.remember(a, `Tu as dit à ${o.name} : « ${text.slice(0, 90)} »`); this.remember(o, `${a.name} t'a dit : « ${text.slice(0, 90)} »`);
+    this.log(`${a.name} → ${o.name} : « ${trimText(text, 160)} »`, 'talk'); a.fx = Math.sign(o.x - a.x); this.setAct(a, 'talk', 2, `parle à ${o.name}`, { anim: 'talk' }); a.lastResult = `Tu as parlé à ${o.name}.`;
+  }
+  do_offer(a, d, resumed) {
+    const o = this.nearTarget(a, d, resumed); if (!o) return;
+    const give = this.normBundle(d.give), want = this.normBundle(d.want);
+    if (!this.has(a, give) || !Object.keys(give).length) return this.fail(a, `tu n'as pas ce que tu proposes (${this.bundleText(give)})`);
+    const of = { id: this.nextId++, from: a.name, to: o.name, give, want, t: this.t, status: 'open' }; this.offers.push(of);
+    o.inbox.push({ type: 'offer', id: of.id, from: a.name, give: this.bundleText(give), want: this.bundleText(want), text: d.text ? String(d.text).slice(0, 120) : '' }); this.wakeFor(o);
+    this.say(a, d.text || `Je te propose ${this.bundleText(give)} contre ${this.bundleText(want)}.`); this.log(`${a.name} propose à ${o.name} : ${this.bundleText(give)} contre ${this.bundleText(want)}.`, 'trade');
+    this.setAct(a, 'talk', 2, `propose un marché à ${o.name}`, { anim: 'talk' }); a.lastResult = `Offre #${of.id} envoyée à ${o.name}.`;
+  }
+  findOffer(a, d) { return this.offers.find((x) => x.id === Number(d.id) && x.to === a.name && x.status === 'open'); }
+  swap(from, to, b) { for (const [k, q] of Object.entries(b)) { this.addInv(from, k, -q); this.addInv(to, k, q); } }
+  do_accept(a, d) {
+    const of = this.findOffer(a, d); if (!of) return this.fail(a, 'offre introuvable ou expirée');
+    const from = this.agent(of.from); if (!this.has(from, of.give) || !this.has(a, of.want)) { of.status = 'void'; return this.fail(a, "l'un de vous n'a plus de quoi honorer l'offre"); }
+    if (dist(a, from) > 6) return this.fail(a, `${from.name} est trop loin`);
+    this.swap(from, a, of.give); this.swap(a, from, of.want); of.status = 'done'; this.dayStats.trades++; this.bumpRel(a, from, 3);
+    this.log(`🤝 ${a.name} accepte l'offre de ${from.name}.`, 'trade', true); this.setAct(a, 'talk', 1, 'conclut un échange'); a.lastResult = 'Échange conclu.';
+    from.inbox.push({ type: 'say', from: a.name, text: '(accepte ton offre)' }); this.wakeFor(from);
+  }
+  do_refuse(a, d) { const of = this.findOffer(a, d); if (!of) return this.fail(a, 'offre introuvable'); of.status = 'refused'; const f = this.agent(of.from); f.inbox.push({ type: 'say', from: a.name, text: '(refuse ton offre)' }); this.wakeFor(f); this.setAct(a, 'talk', 1, 'refuse une offre'); a.lastResult = 'Offre refusée.'; }
+  do_give(a, d, resumed) {
+    const o = this.nearTarget(a, d, resumed); if (!o) return;
+    const b = this.normBundle(d.give); if (!Object.keys(b).length || !this.has(a, b)) return this.fail(a, `tu n'as pas ce que tu veux donner`);
+    this.swap(a, o, b); this.dayStats.gifts++; a.rep = clamp(a.rep + 2, -100, 100); this.bumpRel(a, o, 5 + Math.min(10, Object.values(b).reduce((s, v) => s + v, 0) / 2));
+    o.inbox.push({ type: 'say', from: a.name, text: `(te donne ${this.bundleText(b)})${d.text ? ' ' + d.text : ''}` }); this.wakeFor(o);
+    this.log(`🎁 ${a.name} donne ${this.bundleText(b)} à ${o.name}.`, 'trade', true); if (d.text) this.say(a, d.text); this.setAct(a, 'talk', 1, `donne à ${o.name}`); a.lastResult = `Tu as donné ${this.bundleText(b)} à ${o.name}.`;
+  }
+  witnesses(a, o) { return this.agents.filter((w) => w !== a && w !== o && dist(w, a) <= 6 && w.state !== 'sleeping'); }
+  do_steal(a, d, resumed) {
+    const fromStock = /entrep|stock|camp/.test(String(d.from || '').toLowerCase());
+    if (fromStock) {
+      const s = this.storages()[0]; if (cheb(a, s.door) > 3) { if (resumed || !this.walkTo(a, (x, y) => cheb({ x, y }, s.door) <= 1, { ...d }, "à l'entrepôt")) return this.fail(a, 'impossible'); return; }
+      const k = this.itemKey(d.item) || Object.keys(this.stock).filter((q) => this.stock[q] > 0)[0]; if (!k || !this.stock[k]) return this.fail(a, 'rien à prendre');
+      const n = Math.min(this.stock[k], 3, CARRY - this.invCount(a)); this.addStock(k, -n); this.addInv(a, k, n); const w = this.witnesses(a, null);
+      this.dayStats.crimes++; this.log(`🦹 ${a.name} détourne ${n} ${ITEM[k]} de l'entrepôt commun${w.length ? ' sous les yeux de ' + w[0].name : ''} !`, 'crime', true);
+      for (const x of w) { a.rep = clamp(a.rep - 8, -100, 100); this.bumpRel(a, x, -15); this.remember(x, `Tu as vu ${a.name} piocher dans le stock commun.`, 2); this.wakeFor(x); }
+      this.remember(a, `Tu as pris ${n} ${ITEM[k]} dans le stock commun.`, 1); a.lastResult = `Tu as pris ${n} ${ITEM[k]}.`; return this.setAct(a, 'crime', 2, "a l'air louche");
+    }
+    const o = this.nearTarget(a, d, resumed, 'from'); if (!o) return;
+    const items = Object.keys(o.inv).filter((k) => k !== 'tool' || true); if (!items.length) return this.fail(a, `${o.name} n'a rien à voler`);
+    const k = d.item && o.inv[this.itemKey(d.item)] ? this.itemKey(d.item) : items[rint(0, items.length - 1)];
+    const ok = Math.random() < 0.4 + (o.state === 'sleeping' ? 0.3 : 0), w = this.witnesses(a, o); if (ok) this.swap(o, a, { [k]: 1 });
+    const caught = !ok || (o.state !== 'sleeping' && Math.random() < 0.5); this.dayStats.crimes++;
+    this.log(ok ? `🦹 ${a.name} vole 1 ${ITEM[k]} à ${o.name}${caught ? ' et se fait repérer' : ''} !` : `🦹 ${a.name} tente de voler ${o.name} mais échoue !`, 'crime', true);
+    if (caught) { this.bumpRel(a, o, -25); a.rep = clamp(a.rep - 10, -100, 100); this.remember(o, `${a.name} a tenté de te voler !`, 2); o.inbox.push({ type: 'say', from: a.name, text: '(tu le surprends la main dans ton sac)' }); this.wakeFor(o); } else this.remember(o, `On t'a volé 1 ${ITEM[k]}.`, 2);
+    for (const x of w) { a.rep = clamp(a.rep - 6, -100, 100); this.bumpRel(a, x, -12); this.remember(x, `Tu as vu ${a.name} voler ${o.name}.`, 2); this.wakeFor(x); }
+    this.remember(a, ok ? `Tu as volé 1 ${ITEM[k]} à ${o.name}.` : `Vol raté sur ${o.name}.`, 1); a.lastResult = ok ? 'Vol réussi.' : 'Vol raté.'; this.setAct(a, 'crime', 2, "a l'air louche");
+  }
+  do_fight(a, d, resumed) {
+    const o = this.nearTarget(a, d, resumed, 'target'); if (!o) return;
+    const dmgO = rint(6, 16), dmgA = o.state === 'sleeping' ? 0 : rint(3, 10); o.health -= dmgO; a.health -= dmgA; this.bumpRel(a, o, -25); a.mood = clamp(a.mood - 4, 0, 100); o.mood = clamp(o.mood - 10, 0, 100); this.dayStats.fights++; a.rep = clamp(a.rep - 6, -100, 100);
+    this.log(`💢 ${a.name} frappe ${o.name} (-${dmgO} santé)${dmgA ? `, qui riposte (-${dmgA})` : ''} !`, 'crime', true); this.remember(a, `Tu t'es battu avec ${o.name}.`, 2); this.remember(o, `${a.name} t'a attaqué !`, 2);
+    o.inbox.push({ type: 'say', from: a.name, text: '(te frappe)' }); this.wakeFor(o); for (const x of this.witnesses(a, o)) { this.bumpRel(a, x, -10); this.remember(x, `Tu as vu ${a.name} frapper ${o.name}.`, 2); this.wakeFor(x); }
+    this.say(a, d.text || '!'); this.setAct(a, 'fight', 2, `se bat avec ${o.name}`); a.lastResult = `Tu as frappé ${o.name}.`;
+  }
+
+  // ---------- mode dieu ----------
+  whisper(name, text) { const a = this.agent(name); if (!a) return false; a.inbox.push({ type: 'voice', text: String(text).slice(0, 200) }); this.wakeFor(a); this.log(`(Une voix murmure à ${a.name} : « ${String(text).slice(0, 120)} »)`, 'voice'); return true; }
+  godGift(item, qty = 10) { const k = this.itemKey(item); if (!k) return false; this.addStock(k, qty); this.log(`✨ Un don du ciel : +${qty} ${ITEM[k]} à l'entrepôt.`, 'god', true); return true; }
+  godHeal(name) { const list = name ? [this.agent(name)].filter(Boolean) : this.agents; for (const a of list) { a.health = 100; a.energy = Math.max(a.energy, 80); a.sat = Math.max(a.sat, 70); a.mood = Math.min(100, a.mood + 25); if (a.collapsed) { a.collapsed = 0; a.state = 'idle'; a.act = null; } } this.log(`✨ ${name ? list[0]?.name : 'Tous les colons'} sont rétablis par une main invisible.`, 'god', true); return list.length > 0; }
+  godTeleport(name, x, y) { const a = this.agent(name); if (!a || !this.free(x, y)) return false; a.x = x; a.y = y; a.path = []; a.state = 'idle'; a.act = null; a.pending = null; a.nextDecide = this.t; this.log(`✨ ${a.name} est transporté ailleurs.`, 'god', true); return true; }
+  godBuild(type) {
+    if (!BUILD[type]) return false; const s = this.siteFor(type); if (!s) return false; const def = BUILD[type];
+    const b = { id: this.nextId++, type, label: def.label, x: s.x, y: s.y, w: def.w, h: def.h, door: s.door, done: true, progress: def.labor, labor: def.labor, by: 'miracle' };
+    this.buildings.push(b); this.rebuildGrid(); this.assignHomes(); this.log(`✨ ${def.label} #${b.id} surgit de terre par miracle !`, 'god', true); return b;
+  }
+  godSpeedBuild() { let n = 0; for (const b of this.buildings) if (!b.done) { b.progress = b.labor; b.done = true; this.sites = Math.max(0, this.sites - 1); n++; } this.assignHomes(); if (n) this.log(`✨ ${n} chantier(s) s'achèvent d'un coup !`, 'god', true); return n > 0; }
+  godSummon() { return this.summon(); }
+  godWeather(w) { this.weather = w === 'orage' ? 'orage' : 'clair'; if (w !== 'orage') this.active = this.active.filter((e) => e.type !== 'storm'); this.log(`✨ Le temps change : ${this.weather}.`, 'god', true); return true; }
 
   // ---------- export ----------
   snapshot() {
     return {
-      t: this.t, day: this.day, clock: this.clock(), minutes: this.minutes,
-      paused: this.paused, speed: this.speed, weather: this.weather,
-      active: this.active.map((e) => ({ type: e.type, label: e.label, icon: e.icon, until: this.clockAt(e.until) })),
-      dayStats: this.dayStats,
-      stats: this.stats, maxCalls: this.maxCalls, lastError: this.lastError || '',
-      market: { gold: this.market.gold, prices: this.prices() },
-      offers: this.offers.filter((o) => o.status === 'open').map((o) => ({ id: o.id, from: o.from, to: o.to, give: this.bundleText(o.give), want: this.bundleText(o.want) })),
+      t: this.t, day: this.day, clock: this.clock(), minutes: this.minutes, paused: this.paused, speed: this.speed, weather: this.weather,
+      active: this.active.map((e) => ({ type: e.type, label: e.label, icon: e.icon, until: this.clockAt(e.until) })), dayStats: this.dayStats, stats: this.stats, maxCalls: this.maxCalls, lastError: this.lastError || '',
+      stock: this.stock, level: this.level, beds: this.beds(), goal: this.goal && { text: this.goal.text, want: this.goal.want[0], missing: this.goal.want[0] && BUILD[this.goal.want[0]] ? this.missingFor(this.goal.want[0]) : [] }, goalsDone: this.goalsDone.length, goalsTotal: GOALS.length,
+      board: this.board.slice(-5), offers: this.offers.filter((o) => o.status === 'open').map((o) => ({ id: o.id, from: o.from, to: o.to, give: this.bundleText(o.give), want: this.bundleText(o.want) })),
+      buildings: this.buildings.map((b) => ({ id: b.id, type: b.type, label: b.label, x: b.x, y: b.y, w: b.w, h: b.h, door: b.door, done: b.done, pct: Math.min(1, b.progress / b.labor) })),
+      nodes: this.map.nodes.map((n) => n.amt),
       agents: this.agents.map((a) => ({
-        name: a.name, age: a.age, job: a.job, color: a.color, hair: a.hair, traits: a.traits, bio: a.bio,
-        x: a.x, y: a.y, state: a.state, act: a.act?.label || '', thinking: a.thinking,
-        sat: Math.round(a.sat), energy: Math.round(a.energy), health: Math.round(a.health), mood: Math.round(a.mood),
-        gold: a.gold, inv: a.inv, goal: a.goal, thought: a.thought, bubble: a.bubble, home: a.home,
-        ambition: a.ambition, secret: a.secret, rep: Math.round(a.rep), repLabel: this.repLabel(a.rep), actType: a.act?.type || '', actPlace: a.act?.place || '', taxPaid: a.taxPaid,
-        skills: Object.entries(a.skill).map(([k, v]) => ({ k, label: WORK_LABEL[k] || k, level: Math.min(5, Math.floor(v / 6)), pct: Math.round((v % 6) / 6 * 100) })),
-        place: this.placeLabel(a),
+        name: a.name, age: a.age, job: a.job, color: a.color, hair: a.hair, traits: a.traits, bio: a.bio, x: a.x, y: a.y, fx: a.fx, fy: a.fy, state: a.state, act: a.act?.label || '', anim: a.act?.anim || (a.state === 'walking' ? 'walk' : a.state === 'sleeping' ? 'sleep' : 'idle'), thinking: a.thinking,
+        sat: Math.round(a.sat), energy: Math.round(a.energy), health: Math.round(a.health), mood: Math.round(a.mood), inv: a.inv, carry: this.invCount(a), goal: a.goal, thought: a.thought, bubble: a.bubble, home: a.home,
+        ambition: a.ambition, secret: a.secret, rep: Math.round(a.rep), repLabel: this.repLabel(a.rep), actType: a.act?.type || '', place: this.placeLabel(a),
+        skills: Object.entries(a.skill).filter(([k]) => WORK_LABEL[k]).map(([k, v]) => ({ k, label: WORK_LABEL[k], level: Math.min(5, Math.floor(v / 6)), pct: Math.round((v % 6) / 6 * 100) })),
         rel: Object.entries(a.rel).map(([n, r]) => ({ n, v: Math.round(r.aff), l: this.relLabel(r.aff), tag: r.tag || '' })).sort((x, y) => Math.abs(y.v) - Math.abs(x.v)),
         memory: a.memory.slice(-14).map((m) => `${m.s} ${m.text}`),
       })),
     };
   }
   serialize() {
-    const { t, nextId, events, offers, stats, itemValue, market, agents, active, weather, dayStats } = this;
-    return { t, nextId, events, offers, stats, itemValue, market, agents, active, weather, dayStats };
+    const { t, nextId, events, offers, stats, stock, board, goalsDone, extra, buildings, sites, agents, active, weather, dayStats } = this;
+    return { v: 3, t, nextId, events, offers, stats, stock, board, goalsDone, extra, buildings, sites, agents, active, weather, dayStats, nodeState: this.map.nodes.map((n) => [n.amt, n.regrow]) };
   }
 }

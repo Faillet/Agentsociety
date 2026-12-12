@@ -22,9 +22,9 @@
   </header>
   <div id="warn" class="warn" hidden></div>
   <main>
-    <nav id="tabs"><button data-t="list" class="on">Habitants</button><button data-t="detail">Fiche</button><button data-t="log">Journal</button><button data-t="links">Liens</button><button data-t="market">Village</button></nav>
+    <nav id="tabs"><button data-t="list" class="on">Habitants</button><button data-t="detail">Fiche</button><button data-t="log">Journal</button><button data-t="links">Liens</button><button data-t="market">Colonie</button></nav>
     <section id="left">
-      <div id="stage"><canvas id="map"></canvas><div id="toasts"></div><div id="zoom"><button id="zin">+</button><button id="zout">−</button><button id="zfit" title="Tout voir">⤢</button></div></div>
+      <div id="stage"><canvas id="map"></canvas><div id="ov"></div><div id="hud"><div id="res"></div><div id="goal"></div></div><div id="load">Les colons débarquent…</div><div id="toasts"></div><div id="zoom"><button id="zin">+</button><button id="zout">−</button><button id="zfit" title="Tout voir">⤢</button></div></div>
       <div id="logwrap">
         <div class="logbar">
           <b>Chronique du village</b>
@@ -53,7 +53,7 @@
       <label>ms par tick (x1)<input id="setTick" type="number" inputmode="numeric"></label>
     </div>
     <div class="btns"><button id="setSave" class="on">Enregistrer et lancer</button><button id="setNoKey">Sans clé (mode secours)</button><button id="setClose">Fermer</button></div>
-    <div class="btns"><button id="btnReset" class="danger">Nouveau village (efface la sauvegarde)</button></div>
+    <div class="btns"><button id="btnReset" class="danger">Nouvelle colonie (efface la sauvegarde)</button></div>
     <p class="hint">Conseil : crée une clé dédiée avec une limite de dépense basse dans ton compte OpenAI.</p>
   </div>
 </div>
