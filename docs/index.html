@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#2a2118">
 <title>Agent Society</title>
@@ -22,9 +22,9 @@
   </header>
   <div id="warn" class="warn" hidden></div>
   <main>
-    <nav id="tabs"><button data-t="list" class="on">Habitants</button><button data-t="detail">Fiche</button><button data-t="log">Journal</button><button data-t="market">Marché</button></nav>
+    <nav id="tabs"><button data-t="list" class="on">Habitants</button><button data-t="detail">Fiche</button><button data-t="log">Journal</button><button data-t="links">Liens</button><button data-t="market">Village</button></nav>
     <section id="left">
-      <div id="stage"><canvas id="map"></canvas><div id="zoom"><button id="zin">+</button><button id="zout">−</button></div></div>
+      <div id="stage"><canvas id="map"></canvas><div id="toasts"></div><div id="zoom"><button id="zin">+</button><button id="zout">−</button><button id="zfit" title="Tout voir">⤢</button></div></div>
       <div id="logwrap">
         <div class="logbar">
           <b>Chronique du village</b>
@@ -36,6 +36,7 @@
     <aside id="side">
       <div id="list"></div>
       <div id="detail"></div>
+      <div id="links"></div>
       <div id="market"></div>
           </aside>
   </main>

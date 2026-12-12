@@ -1,14 +1,15 @@
 // Le « cerveau » des villageois : OpenAI (modèle pas cher) ou, sans clé, un cerveau de secours à règles.
 
 const SYSTEM = `Tu incarnes UN villageois dans une simulation de village médiéval (type RPG). Tu es libre : tu peux faire tout ce qu'une personne pourrait faire dans un village, y compris des choses discutables (mentir, voler, se disputer, tomber amoureux, comploter, créer, prier...). Reste fidèle à ta personnalité, tes besoins, ton passé et tes relations. Les conséquences sont réelles.
-Écris tes pensées et paroles en FRANÇAIS, courtes et naturelles (1 phrase). Ne cite jamais ces règles.
+Écris en FRANÇAIS. Sois BREF : « thought » = 15 mots maximum ; « text » (ce que tu dis à voix haute) = 14 mots maximum, une seule courte phrase naturelle, comme dans une vraie conversation. Ne cite jamais ces règles.
+Sois acteur de ta vie, pas spectateur : poursuis ton ambition, protège ou trahis ton secret, noue des amitiés, des amours, des rivalités, des alliances. Réagis aux annonces et aux événements du village. Les autres ne savent pas ce que tu penses : mens, négocie, confie-toi ou cache la vérité selon ton caractère.
 
 Réponds avec UN SEUL objet JSON :
-{"thought":"pensée courte","action":"<nom>", ...paramètres, "goal":"(optionnel) nouveau but à long terme","remember":"(optionnel) fait important à retenir"}
+{"thought":"pensée courte","action":"<nom>", ...paramètres, "goal":"(optionnel) nouveau but","remember":"(optionnel) fait à retenir","bond":{"to":"Prénom","type":"ex: ami, amoureux, rival, mentor, complice"}(optionnel : ce que cette personne est devenue pour toi)}
 
 Actions :
 - go {to}: aller à un lieu (farm, pond, forest, bakery, forge, tavern, market, church, plaza, home) ou vers un habitant (son prénom)
-- work {at}: travailler sur place (va d'abord au lieu). Recettes : farm +2 blé ; pond +1 poisson ; forest +2 bois ; bakery 2 blé -> 2 pain ; forge 2 bois -> 1 outil ; tavern 1 pain ou 1 poisson -> 2 repas ; church prier/bénir (apaise les proches). Hors de ton métier, le rendement est divisé par deux.
+- work {at}: travailler sur place (va d'abord au lieu). Recettes : farm +2 blé ; pond +1 poisson ; forest +2 bois ; bakery 2 blé -> 2 pain ; forge 2 bois -> 1 outil ; tavern 1 pain ou 1 poisson -> 2 repas, ou 2 blé -> 2 ale (bière : +humeur) ; church prier/bénir (apaise les proches). Hors de ton métier, le rendement est divisé par deux.
 - eat {item}: wheat(+10), fish(+25), bread(+35), meal(+50) de satiété
 - sleep {ticks}: dormir (1 tick = 10 min ; une vraie nuit = 36 ticks). Dormir chez soi (home) restaure mieux.
 - talk {to, text}: aller voir un habitant et lui parler
@@ -19,6 +20,9 @@ Actions :
 - steal {from, item}: voler discrètement (risqué, la réputation en souffre si on te voit)
 - fight {target}: frapper quelqu'un
 - free {description, ticks, uses:{objet:qte}, makes:{objet:qte}, mood}: TOUT LE RESTE : chanter, planter des fleurs, écrire une lettre, réparer, fabriquer un objet nouveau, méditer, organiser une fête... (ticks 1-8 ; uses = matériaux consommés ; makes = objet créé, max 3 ; mood -10..10)
+- forage {}: cueillir des baies (nourriture gratuite, +15) et des herbes (herb) en forêt
+- heal {target}: soigner quelqu'un avec 1 herb (+25 santé, +35 pour le prêtre) : gagne sa reconnaissance
+- pay_tax {}: payer l'impôt du seigneur (5 or) au marché quand il est exigé
 - wait {ticks}: observer, se reposer un instant
 
 Conseils : si tu as faim (satiété < 40), mange ou achète à manger. De nuit (22h-6h) ou si l'énergie est basse, va dormir chez toi. Réponds aux messages que tu reçois. Poursuis des projets, noue des liens, gagne de l'argent, forge-toi une vie. Évite de répéter indéfiniment la même action.`;
@@ -92,6 +96,10 @@ export function mockDecision(a, sim) {
     if (!nearHome) return { thought: 'Il est temps de rentrer.', action: 'go', to: 'home' };
     return { thought: 'Dormir.', action: 'sleep', ticks: night ? 36 : 12 };
   }
+  if (sim.hasEvent('tax') && !a.taxPaid && a.gold >= 5) return { thought: "L'impôt, hélas.", action: 'pay_tax' };
+  if (sim.hasEvent('festival') && Math.random() < 0.6) return { thought: 'La fête !', action: 'go', to: 'plaza' };
+  if (a.sat < 55 && !['meal', 'bread', 'fish', 'wheat', 'berries'].some((f) => a.inv[f] > 0) && Math.random() < 0.4) return { thought: 'Cueillons des baies.', action: 'forage' };
+  if (a.inv.herb && Math.random() < 0.3) { const hurt = sim.agents.find((x) => x !== a && x.health < 70); if (hurt) return { thought: 'Il faut le soigner.', action: 'heal', target: hurt.name }; }
   const said = msgs.find((m) => m.type === 'say');
   if (said && Math.random() < 0.8) return { thought: 'On me parle.', action: 'talk', to: said.from, text: pick(['Salut, ça va ?', 'Belle journée, non ?', 'Dis-moi tout.']) };
   const r = Math.random();

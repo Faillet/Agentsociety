@@ -13,6 +13,12 @@ la page (⚙), reste dans le stockage local et n'est envoyée qu'à api.openai.c
 - En local : `npm start` puis http://localhost:3000 (Node 18+, aucune dépendance).
 - `npm run check` vérifie la carte et simule 3 jours sans API.
 
+## Ce qui se passe dans le village
+- Chaque habitant a une **ambition**, un **secret**, des relations de départ (famille, rivalités, amours cachées), une **réputation** et des **compétences** qui progressent.
+- **Événements** aléatoires (ou déclenchés par toi depuis l'onglet Village) : tempête, fête, caravane, loup, mauvaise récolte, récolte miraculeuse, impôt du seigneur, rumeur.
+- Actions : travailler, parler, échanger, donner, acheter/vendre, voler, se battre, cueillir, soigner, payer l'impôt, et l'action libre `free` pour tout le reste. Le modèle peut aussi qualifier une relation (`bond` : ami, amoureux, rival…).
+- Interface : bulles et émotes sur la carte, bandeaux d'actualité, chronique quotidienne, graphe des relations, fiche de chaque habitant (pensée, secret, souvenirs).
+
 ## Coût
 Modèle : détecté avec ta clé (le moins cher d’abord, ex. `gpt-5-nano`). L'interface affiche appels, tokens et coût estimé.
 Garde-fou « limite d'appels » (2000 par défaut) : pause automatique. Ordre de grandeur : ~0,0002 $ par décision.
