@@ -1,8 +1,8 @@
 // Agent Society — colonie 3D : interface, boucle de simulation, réglages, mode dieu.
-import { Sim } from './engine/sim.js';
-import { createBrain, listModels, guessPrice } from './engine/brain.js';
-import { ITEM, BUILD, EVENTS, GOALS } from './engine/defs.js';
-import { createWorld } from './view/world3d.js';
+import { Sim } from './engine/sim.js?v=5';
+import { createBrain, listModels, guessPrice } from './engine/brain.js?v=5';
+import { ITEM, BUILD, EVENTS, GOALS } from './engine/defs.js?v=5';
+import { createWorld } from './view/world3d.js?v=5';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));

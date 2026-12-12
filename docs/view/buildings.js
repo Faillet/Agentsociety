@@ -1,6 +1,6 @@
 // Bâtiments 3D low-poly. Origine = centre de l'emprise au sol, porte au sud (+z). Chantier : mur découpé par un plan qui monte + échafaudage.
-import * as THREE from '../vendor/three.module.js';
-import { part, merge } from './props.js';
+import * as THREE from '../vendor/three.module.js?v=5';
+import { part, merge } from './props.js?v=5';
 
 const C = { wood: '#8b5e34', plank: '#b98a52', dark: '#5a3b22', stone: '#a3a39c', stoneD: '#7d7d78', white: '#ece6d6', red: '#c24a2c', thatch: '#d6b25a', slate: '#5d6b8a', roofB: '#b5472c', green: '#5f9a3d', soil: '#6b4a2b', black: '#2a2a2e', glass: '#ffe9a8' };
 const box = (w, h, d, c, x = 0, y = 0, z = 0, o = {}) => part(new THREE.BoxGeometry(w, h, d), c, { x, y: y + h / 2, z, jitter: 0, ...o });

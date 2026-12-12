@@ -1,6 +1,6 @@
 // Modèles low-poly (fusionnés, couleurs par sommet) : arbres, buissons, rochers, minerai, souches.
-import * as THREE from '../vendor/three.module.js';
-import { mulberry32 } from '../engine/noise.js';
+import * as THREE from '../vendor/three.module.js?v=5';
+import { mulberry32 } from '../engine/noise.js?v=5';
 
 export function part(geo, color, { x = 0, y = 0, z = 0, sx = 1, sy = 1, sz = 1, ry = 0, jitter = 0.04, seed = 1 } = {}) {
   let g = geo.index ? geo.toNonIndexed() : geo.clone();

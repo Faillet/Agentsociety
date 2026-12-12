@@ -1,7 +1,7 @@
 // Moteur de la colonie : dix colons arrivent au camp sans rien. Ils récoltent, construisent, produisent, vivent ensemble.
-import { generate, T, W, H, CAMP } from './mapgen.js';
-import { SEEDS, EXTRA, JOB_BONUS, PROFILE, compat } from './agents.js';
-import { ITEM, FOOD, NODE_ITEM, NEEDS_TOOL, BUILD, GOALS, EVENTS, WORK_LABEL } from './defs.js';
+import { generate, T, W, H, CAMP } from './mapgen.js?v=5';
+import { SEEDS, EXTRA, JOB_BONUS, PROFILE, compat } from './agents.js?v=5';
+import { ITEM, FOOD, NODE_ITEM, NEEDS_TOOL, BUILD, GOALS, EVENTS, WORK_LABEL } from './defs.js?v=5';
 export { EVENTS };
 
 export const TICKS_PER_DAY = 144; // 1 tick = 10 minutes de jeu

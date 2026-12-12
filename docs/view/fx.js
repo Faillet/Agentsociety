@@ -1,6 +1,6 @@
 // Effets visuels : miracles du mode dieu, événements (fête, caravane, loups, ménestrel), vie ambiante (oiseaux, papillons).
-import * as THREE from '../vendor/three.module.js';
-import { createPerson } from './people.js';
+import * as THREE from '../vendor/three.module.js?v=5';
+import { createPerson } from './people.js?v=5';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const ITEM_COL = { wood: '#8b5e34', plank: '#c99a5a', stone: '#9a9a94', coal: '#2a2a2e', iron: '#d98a4a', silver: '#d8e0ea', gold: '#ffd24a', berries: '#c0304a', fish: '#7ab0d0', wheat: '#e0c34a', bread: '#d9a25a', meal: '#c07a3a', tool: '#9aa2b0' };

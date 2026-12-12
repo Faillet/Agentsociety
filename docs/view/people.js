@@ -1,5 +1,5 @@
 // Villageois 3D low-poly animés : marche, coupe, mine, pêche, construit, cuisine, prie, dort, porte...
-import * as THREE from '../vendor/three.module.js';
+import * as THREE from '../vendor/three.module.js?v=5';
 
 const M = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.85, flatShading: true, ...o });
 const SKIN = ['#e9bf9c', '#d9a77f', '#f0cfae', '#c68f65'];

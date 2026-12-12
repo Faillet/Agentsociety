@@ -1,5 +1,5 @@
 // Génération du monde : une vallée sauvage à explorer (montagnes au nord, rivière à l'est du camp, forêts, rochers, minerai).
-import { mulberry32, hash2, fbm, vnoise } from './noise.js';
+import { mulberry32, hash2, fbm, vnoise } from './noise.js?v=5';
 
 export const W = 64, H = 44;
 export const T = { GRASS: 0, WATER: 1, SAND: 2, ROCK: 3, DIRT: 4, SHALLOW: 5 };

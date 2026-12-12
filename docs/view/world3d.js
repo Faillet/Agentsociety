@@ -1,11 +1,11 @@
 // Le monde 3D vivant : terrain, forêts qui s'épuisent, bâtiments en chantier, villageois, jour/nuit, pluie, fumée, caméra tactile.
-import * as THREE from '../vendor/three.module.js';
-import { buildTerrain } from './terrain3d.js';
-import * as P from './props.js';
-import { makeBuilding, setNight, fireMat } from './buildings.js';
-import { createPerson } from './people.js';
-import { createFx } from './fx.js';
-import { hash2 } from '../engine/noise.js';
+import * as THREE from '../vendor/three.module.js?v=5';
+import { buildTerrain } from './terrain3d.js?v=5';
+import * as P from './props.js?v=5';
+import { makeBuilding, setNight, fireMat } from './buildings.js?v=5';
+import { createPerson } from './people.js?v=5';
+import { createFx } from './fx.js?v=5';
+import { hash2 } from '../engine/noise.js?v=5';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;

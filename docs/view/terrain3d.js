@@ -1,7 +1,7 @@
 // Terrain 3D : relief, couleurs par sommet, eau animée, socle en « diorama ».
-import * as THREE from '../vendor/three.module.js';
-import { T } from '../engine/mapgen.js';
-import { fbm, vnoise, hash2 } from '../engine/noise.js';
+import * as THREE from '../vendor/three.module.js?v=5';
+import { T } from '../engine/mapgen.js?v=5';
+import { fbm, vnoise, hash2 } from '../engine/noise.js?v=5';
 
 export const RES = 2; // sommets par tuile
 export const PAD = 40; // le monde se prolonge en montagnes au-delà de la carte

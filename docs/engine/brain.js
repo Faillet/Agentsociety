@@ -1,6 +1,6 @@
 // Le « cerveau » des colons : OpenAI (modèle pas cher) ou, sans clé, un cerveau de secours à règles.
 // Les requêtes sont compactes : prompt système court (mis en cache par OpenAI), contexte réduit, plan de 1 à 3 actions par appel.
-import { compat } from './agents.js';
+import { compat } from './agents.js?v=5';
 
 const SYSTEM = `Tu es UN colon d'une colonie qui démarre de rien (vallée sauvage, camp, stock commun). Tu es libre : bâtir, récolter, commercer, discuter, mentir, voler, aimer, comploter. Joue ton personnage (voix, manie, secret, rancunes) : les amitiés se méritent, les désaccords sont normaux. Écris en français, BREF.
 Réponds par UN objet JSON : {"say":"≤12 mots dits à voix haute (optionnel)","action":"...",...params,"next":[actions suivantes, max 2, optionnel],"bond":{"to":"Prénom","type":"..."}(rare),"goal":"(optionnel)","remember":"(optionnel)"}
