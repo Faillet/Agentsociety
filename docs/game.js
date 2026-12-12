@@ -267,15 +267,21 @@ function wrap(text, maxW) {
     if (ctx.measureText(t).width > maxW && cur) { lines.push(cur); cur = w; } else cur = t;
   }
   if (cur) lines.push(cur);
-  return lines.slice(0, 5);
+  return lines.slice(0, 7);
 }
-function bubble(text, cx, topY, italic) {
-  const fs = Math.max(11, Math.min(14, scale * 5));
+function bubble(text, cx, topY, italic, placed) {
+  const fs = Math.max(12, Math.min(16, scale * 5.5));
   ctx.font = `${italic ? 'italic ' : ''}${fs}px system-ui, sans-serif`;
-  const lines = wrap(text, 190), lh = fs + 2;
+  const lines = wrap(text, Math.min(230, canvas.width - 50)), lh = fs + 3;
   const w = Math.max(...lines.map((l) => ctx.measureText(l).width)) + 12, h = lines.length * lh + 8;
-  let x = cx - w / 2; x = Math.max(4, Math.min(world.W * TILE * scale - w - 4, x));
-  let y = topY - h - 6; if (y < 2) y = 2;
+  let x = cx - w / 2; x = Math.max(camX + 4, Math.min(camX + canvas.width - w - 4, x));
+  let y = topY - h - 6;
+  for (let guard = 0; guard < 8; guard++) { // empile les bulles qui se chevauchent
+    const hit = placed.find((r) => x < r[0] + r[2] && x + w > r[0] && y < r[1] + r[3] && y + h > r[1]);
+    if (!hit) break; y = hit[1] - h - 4;
+  }
+  if (y < camY + 2) y = camY + 2;
+  placed.push([x, y, w, h]);
   ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.fillRect(x + 2, y + 2, w, h);
   ctx.fillStyle = '#fffaf0'; ctx.fillRect(x, y, w, h);
   ctx.strokeStyle = '#3a2a1a'; ctx.lineWidth = 2; ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
@@ -294,7 +300,6 @@ function resize() {
   const fit = fitScale();
   if (!zoomPref) zoomPref = st.clientWidth >= 700 ? fit : 2.25;
   scale = Math.max(fit, Math.min(4, zoomPref));
-  scale = Math.floor(scale * 8) / 8;
 }
 function setZoom(f) { zoomPref = Math.max(fitScale(), Math.min(4, (zoomPref || scale) * f)); resize(); }
 window.addEventListener('resize', resize);
@@ -306,8 +311,9 @@ function frame(tms) {
   ctx.fillStyle = '#0f0b08'; ctx.fillRect(0, 0, canvas.width, canvas.height);
   const U = TILE * scale, MW = world.W * U, MH = world.H * U;
   if (!frame.init) { frame.init = true; camX = 22.5 * U - canvas.width / 2; camY = 15 * U - canvas.height / 2; }
-  const talking = state.agents.find((x) => x.bubble && x.state !== 'sleeping');
-  const sel = follow && disp[selected || (talking && talking.name)];
+  const cur = state.agents.find((x) => x.name === frame.auto);
+  if (!cur || !cur.bubble) { const t = state.agents.find((x) => x.bubble && x.state !== 'sleeping'); if (t) frame.auto = t.name; }
+  const sel = follow && disp[selected || frame.auto];
   if (sel) { camX += (sel.x * U + U / 2 - canvas.width / 2 - camX) * 0.12; camY += (sel.y * U + U / 2 - canvas.height / 2 - camY) * 0.12; }
   camX = MW <= canvas.width ? (MW - canvas.width) / 2 : Math.max(0, Math.min(MW - canvas.width, camX));
   camY = MH <= canvas.height ? (MH - canvas.height) / 2 : Math.max(0, Math.min(MH - canvas.height, camY));
@@ -388,28 +394,53 @@ function frame(tms) {
       ctx.fillStyle = '#3a2a1a'; for (let i = 0; i < n; i++) ctx.fillRect(cx - 10 + i * 8, top - 9, 4, 4);
     }
   }
-  for (const { a, d } of list) if (a.bubble) bubble(a.bubble, d.x * U + U / 2, d.y * U - 6 * scale, a.state === 'sleeping');
+  const bp = [];
+  for (const { a, d } of [...list].sort((p, q) => (q.a.name === selected) - (p.a.name === selected))) if (a.bubble) bubble(a.bubble, d.x * U + U / 2, d.y * U - 6 * scale, a.state === 'sleeping', bp);
   ctx.textAlign = 'left';
 }
 
-let drag = null;
-canvas.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, cx: camX, cy: camY, moved: false }; canvas.setPointerCapture(e.pointerId); });
+let drag = null, pinch = null;
+const ptrs = new Map();
+const pdist = () => { const [p, q] = [...ptrs.values()]; return Math.hypot(p.x - q.x, p.y - q.y) || 1; };
+const pmid = () => { const [p, q] = [...ptrs.values()]; const r = canvas.getBoundingClientRect(); return { x: (p.x + q.x) / 2 - r.left, y: (p.y + q.y) / 2 - r.top }; };
+function zoomAt(newScale, mx, my) {
+  const ns = Math.max(fitScale(), Math.min(4, newScale));
+  const wx = (camX + mx) / scale, wy = (camY + my) / scale;
+  scale = zoomPref = ns; follow = false;
+  camX = wx * ns - mx; camY = wy * ns - my;
+}
+canvas.addEventListener('pointerdown', (e) => {
+  canvas.setPointerCapture(e.pointerId);
+  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (ptrs.size === 2) { drag = null; pinch = { d: pdist(), z: scale }; }
+  else if (ptrs.size === 1) drag = { x: e.clientX, y: e.clientY, cx: camX, cy: camY, moved: false };
+});
 canvas.addEventListener('pointermove', (e) => {
+  if (!ptrs.has(e.pointerId)) return;
+  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinch && ptrs.size >= 2) { const m = pmid(); zoomAt(pinch.z * pdist() / pinch.d, m.x, m.y); return; }
   if (!drag) return;
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
   if (Math.abs(dx) + Math.abs(dy) > 6) { drag.moved = true; follow = false; }
   if (drag.moved) { camX = drag.cx - dx; camY = drag.cy - dy; }
 });
-canvas.addEventListener('pointerup', (e) => {
-  const d = drag; drag = null;
-  if (!d || d.moved || !state) return;
+function endPtr(e) {
+  const d = drag; ptrs.delete(e.pointerId);
+  if (ptrs.size < 2) pinch = null;
+  if (ptrs.size === 1) { const p = [...ptrs.values()][0]; drag = { x: p.x, y: p.y, cx: camX, cy: camY, moved: true }; return; }
+  drag = null;
+  if (e.type !== 'pointerup' || !d || d.moved || !state) return;
   const r = canvas.getBoundingClientRect();
   const x = (e.clientX - r.left + camX) / (TILE * scale), y = (e.clientY - r.top + camY) / (TILE * scale) - 0.3;
   let best = null, bd = 1.6;
   for (const a of state.agents) { const dd0 = disp[a.name]; if (!dd0) continue; const dd = Math.hypot(dd0.x + 0.5 - x, dd0.y + 0.5 - y); if (dd < bd) { bd = dd; best = a.name; } }
   select(best);
-});
-$('zin').onclick = () => setZoom(1.25); $('zout').onclick = () => setZoom(0.8);
+}
+canvas.addEventListener('pointerup', endPtr);
+canvas.addEventListener('pointercancel', endPtr);
+canvas.addEventListener('wheel', (e) => { e.preventDefault(); const r = canvas.getBoundingClientRect(); zoomAt(scale * Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
+$('zin').onclick = () => zoomAt(scale * 1.25, canvas.width / 2, canvas.height / 2);
+$('zout').onclick = () => zoomAt(scale * 0.8, canvas.width / 2, canvas.height / 2);
 
 // ---------- interface ----------
 const ICON = { fermier: '🌾', fermière: '🌾', boulanger: '🥖', 'pêcheuse': '🐟', 'bûcheron': '🪓', forgeronne: '🔨', aubergiste: '🍺', marchand: '💰', 'prêtre': '✝', 'ménestrelle': '🎵' };

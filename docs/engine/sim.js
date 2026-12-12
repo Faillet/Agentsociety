@@ -108,9 +108,9 @@ export class Sim {
   relLabel(v) {
     return v >= 40 ? 'très proche' : v >= 15 ? 'ami' : v > -15 ? 'connaissance' : v > -40 ? 'méfiant' : 'ennemi';
   }
-  say(a, text, ms = 7) {
-    a.bubble = String(text).slice(0, 160);
-    a.bubbleUntil = this.t + ms;
+  say(a, text, ms) {
+    a.bubble = String(text).slice(0, 220);
+    a.bubbleUntil = this.t + (ms || Math.max(10, Math.ceil(a.bubble.length / 5)));
   }
   price(item) {
     const base = this.itemValue[item] || 5;
