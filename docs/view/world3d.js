@@ -101,6 +101,7 @@ transformed.z += cos(uTime * 1.1 + instanceMatrix[3].z * 0.6) * 0.03 * k;
   const EMO = (a) => { if (a.anim === 'sleep') return '💤'; const t = a.actType; if (t === 'gather') return { chop: '🪓', mine: '⛏', fish: '🎣', pick: '🫐' }[a.anim] || ''; if (t === 'construct') return '🔨'; if (t === 'work') return { farm: '🌾', fish: '🎣', chop: '🪚', craft: '🔥', pray: '🙏' }[a.anim] || '⚒'; if (t === 'eat') return '🍴'; if (t === 'fight') return '💢'; if (t === 'crime') return '👀'; if (t === 'talk') return '💬'; if (t === 'free') return '✨'; if (a.sat < 20) return '😩'; if (a.mood > 90) return '😊'; return ''; };
   function mkEl(cls, parent = overlay) { const d = document.createElement('div'); d.className = cls; parent.appendChild(d); return d; }
   function syncPeople(list, dt, speed, tms, tick, tickSec) {
+    for (const [n, p] of ppl) if (!list.some((a) => a.name === n)) { scene.remove(p.person.root); p.nm.remove(); p.bub.remove(); p.emo.remove(); p.think.remove(); ppl.delete(n); }
     list.forEach((a, i) => {
       let p = ppl.get(a.name);
       if (!p) { const person = createPerson(a, i); scene.add(person.root); p = { person, x: a.x, y: a.y, face: 0, moving: false, q: [], lastTick: tick, tp: a.tp, nm: mkEl('nm'), bub: mkEl('bub'), emo: mkEl('emo'), think: mkEl('think') }; p.nm.textContent = a.name.replace('Frère ', 'Fr. '); ppl.set(a.name, p); }

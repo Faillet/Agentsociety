@@ -11,11 +11,11 @@
 <body>
 <div id="app">
   <header id="top">
-    <div class="brand">⚜ Agent Society</div>
+    <div class="brand">⚜ Agent Society <small style="font-size:10px;color:var(--dim)">v4</small></div>
     <div id="clock" class="clock">Jour 1 · 06:00</div>
     <div class="controls">
       <button id="btnPause" title="Pause / reprise">⏸</button>
-      <button id="btnSettings" title="Réglages (clé OpenAI)">⚙</button><button id="btnGoals" title="Objectifs">🎯</button><button id="btnHelp" title="Aide">?</button>
+      <button id="btnSettings" title="Réglages (clé OpenAI)">⚙</button><button id="btnRestart" title="Nouvelle colonie">🔄</button><button id="btnGoals" title="Objectifs">🎯</button><button id="btnHelp" title="Aide">?</button>
       <span id="speeds"></span>
     </div>
     <div class="stats" id="stats"></div>
@@ -65,6 +65,6 @@
     <p class="hint">Conseil : crée une clé dédiée avec une limite de dépense basse dans ton compte OpenAI.</p>
   </div>
 </div>
-<script type="module" src="game.js"></script>
+<script type="module" src="game.js?v=4"></script>
 </body>
 </html>

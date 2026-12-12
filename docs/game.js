@@ -22,7 +22,8 @@ const brain = createBrain({ apiKey: cfg.apiKey, model: cfg.model });
 let saved = null; try { saved = JSON.parse(localStorage.getItem(LS_SAVE)); } catch {}
 let sim; try { sim = new Sim({ brain, maxCalls: cfg.maxCalls, maxConcurrent: 4, saved }); } catch (e) { console.warn('sauvegarde illisible', e); sim = new Sim({ brain, maxCalls: cfg.maxCalls, maxConcurrent: 4 }); }
 sim.paused = !cfg.apiKey && !cfg.skipKey;
-const save = () => { try { localStorage.setItem(LS_SAVE, JSON.stringify(sim.serialize())); } catch {} };
+let noSave = false;
+const save = () => { if (noSave) return; try { localStorage.setItem(LS_SAVE, JSON.stringify(sim.serialize())); } catch {} };
 let lite = sim.viewAgents();
 (function loop() { if (!sim.paused) { sim.step(); lite = sim.viewAgents(); if (sim.t % 36 === 0) save(); } setTimeout(loop, cfg.tickMs / sim.speed); })();
 document.addEventListener('visibilitychange', () => { if (document.hidden) save(); }); addEventListener('pagehide', save);
@@ -212,7 +213,7 @@ $('setSave').onclick = async () => {
   $('settings').hidden = true;
 };
 $('setNoKey').onclick = () => { cfg.skipKey = true; localStorage.setItem(LS, JSON.stringify(cfg)); sim.paused = false; $('settings').hidden = true; };
-$('btnReset').onclick = () => { $('settings').hidden = true; if (!confirm('Effacer cette colonie et en recommencer une nouvelle ?')) return; localStorage.removeItem(LS_SAVE); sim.paused = true; location.reload(); };
+const reset = () => { if (!confirm('Effacer cette colonie et en recommencer une nouvelle ?')) return; noSave = true; localStorage.removeItem(LS_SAVE); sim.paused = true; location.reload(); };
 
 
 // ---------- outils de la carte (foudre, pousse, téléportation) ----------
@@ -250,11 +251,12 @@ function buildSel() {
       <div class="row2"><input type="text" id="chatIn" maxlength="160" placeholder="Parler à ${esc(a.name)}…" enterkeyhint="send" autocomplete="off"><button id="chatGo" class="on">💬 Parler</button></div>
       <details ${isMobile() ? '' : 'open'}><summary class="sub" style="cursor:pointer;margin-top:4px">Ordres et pouvoirs</summary>
       <div class="row2"><select id="ordSel">${ORDERS.map((o, i) => `<option value="${i}">${o[0]}</option>`).join('')}</select><button id="ordGo">Ordonner</button></div>
-      <div class="row2"><button id="pHeal">💖 Soigner</button><button id="pBless">🌟 Bénir</button><button id="pTp">✨ Téléporter</button><button id="pFiche">📋 Fiche</button></div></details>`;
+      <div class="row2"><button id="pHeal">💖 Soigner</button><button id="pBless">🌟 Bénir</button><button id="pTp">✨ Téléporter</button><button id="pFiche">📋 Fiche</button><button id="pKill">☠ Tuer</button></div></details>`;
     const send = () => { const i = $('chatIn'); if (!i.value.trim()) return; if (sim.whisper(a.name, i.value)) toast(`🗣 Tu murmures à ${a.name} : « ${i.value.slice(0, 60)} »`, 'voice'); i.value = ''; flushFx(); };
     $('chatGo').onclick = send; $('chatIn').onkeydown = (e) => { if (e.key === 'Enter') send(); };
     $('ordGo').onclick = () => orderFor(a.name, ORDERS[Number($('ordSel').value)][1]);
     $('pHeal').onclick = () => { sim.godHeal(a.name); flushFx(); }; $('pBless').onclick = () => { sim.godBless(a.name); flushFx(); };
+    $('pKill').onclick = () => { if (confirm(`Tuer ${a.name} ? C'est définitif.`)) { sim.godKill(a.name); lite = sim.viewAgents(); flushFx(); clearSel(); } };
     $('pTp').onclick = () => { setArmed(armed === 'tp' ? null : 'tp'); }; $('pFiche').onclick = () => showTab('detail');
   } else if (sel.type === 'building') {
     const b = state.buildings.find((x) => x.id === sel.id); if (!b) return clearSel();
@@ -310,9 +312,10 @@ function drawMini() {
 }
 MM.addEventListener('pointerdown', (e) => { const r = MM.getBoundingClientRect(); world.focusTile((e.clientX - r.left) / r.width * MW / sc, (e.clientY - r.top) / r.height * MH / sc); e.stopPropagation(); });
 let lastDay = 0;
-function dayBanner() { if (state.day !== lastDay) { if (lastDay) { const b = $('banner'); b.textContent = `Jour ${state.day}`; b.classList.remove('show'); void b.offsetWidth; b.classList.add('show'); } lastDay = state.day; } if (state.goalsDone === state.goalsTotal && !localStorage.getItem('agentsociety.won')) { localStorage.setItem('agentsociety.won', '1'); const b = $('banner'); b.textContent = '🏆 Cité prospère !'; b.classList.remove('show'); void b.offsetWidth; b.classList.add('show'); toast('🏆 Tous les objectifs sont atteints : ta colonie est une cité prospère. Continue à jouer !', 'goal'); } }
+function dayBanner() { if (!state.agents.length && !dayBanner.over) { dayBanner.over = 1; toast('☠ Plus aucun colon. Touche 🔄 pour recommencer une colonie.', 'alert'); const b = $('banner'); b.textContent = '☠ Colonie éteinte'; b.classList.remove('show'); void b.offsetWidth; b.classList.add('show'); } if (state.day !== lastDay) { if (lastDay) { const b = $('banner'); b.textContent = `Jour ${state.day}`; b.classList.remove('show'); void b.offsetWidth; b.classList.add('show'); } lastDay = state.day; } if (state.goalsDone === state.goalsTotal && !localStorage.getItem('agentsociety.won')) { localStorage.setItem('agentsociety.won', '1'); const b = $('banner'); b.textContent = '🏆 Cité prospère !'; b.classList.remove('show'); void b.offsetWidth; b.classList.add('show'); toast('🏆 Tous les objectifs sont atteints : ta colonie est une cité prospère. Continue à jouer !', 'goal'); } }
 
 // ---------- démarrage ----------
+$('btnReset').onclick = () => { $('settings').hidden = true; reset(); }; $('btnRestart').onclick = reset;
 window.__game = { sim, world, get state() { return state; }, select };
 refresh(); requestAnimationFrame(frame);
 setTimeout(() => $('load').classList.add('off'), 900);

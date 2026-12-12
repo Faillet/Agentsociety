@@ -722,6 +722,13 @@ export class Sim {
     for (const a of this.agents) { if (a.act && (a.act.siteId === id || a.act.bid === id)) { a.state = 'idle'; a.act = null; a.path = []; } if (a.home === id) a.home = null; if (a.pending && a.pending.id === id) a.pending = null; }
     this.rebuildGrid(); this.assignHomes(); this.fx('site', b.x + b.w / 2, b.y + b.h / 2); this.fx('lightning', b.x + b.w / 2, b.y + b.h / 2); this.log(`🧹 ${this.label(b)} est rasé (la moitié des matériaux est récupérée).`, 'god', true); return b;
   }
+  godKill(name) {
+    const i = this.agents.findIndex((x) => x.name === name); const a = this.agents[i]; if (!a) return false;
+    this.fx('lightning', a.x, a.y); this.fx('anger', a.x, a.y);
+    this.agents.splice(i, 1); this.offers = this.offers.filter((o) => o.from !== name && o.to !== name); this.assignHomes();
+    for (const o of this.agents) { delete o.rel[name]; o.mood = clamp(o.mood - 12, 0, 100); this.remember(o, `${name} est mort.`, 2); o.inbox.push({ type: 'announce', text: `${name} vient de mourir.` }); this.wakeFor(o); }
+    this.log(`☠ ${name} (${a.job}) n'est plus. Le village est en deuil.`, 'alert', true); return true;
+  }
   godSummon() { const a = this.summon(); return a || null; }
   godFeast() { for (const a of this.agents) { a.sat = Math.min(100, a.sat + 40); a.mood = clamp(a.mood + 12, 0, 100); } this.startEvent('festival'); this.fx('feast', this.buildings[0].door.x, this.buildings[0].door.y); this.log('🍖 Un banquet tombé du ciel ! Tout le monde mange à sa faim.', 'god', true); return true; }
   godWeather(w) { this.weather = w === 'orage' ? 'orage' : 'clair'; if (w !== 'orage') this.active = this.active.filter((e) => e.type !== 'storm'); else this.fx('lightning', this.buildings[0].door.x + 5, this.buildings[0].door.y - 3); this.log(`✨ Le temps change : ${this.weather === 'orage' ? 'orage' : 'ciel dégagé'}.`, 'god', true); return true; }
