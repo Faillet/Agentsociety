@@ -33,24 +33,36 @@ export function createBrain(cfg = {}) {
       if (!this.live) return { decision: mockDecision(agent, sim), fallback: false };
       try {
         const model = this.model;
+        const reasoning = /^(gpt-5|o\d)/.test(model);
         const body = {
           model,
           messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: userPrompt }],
           response_format: { type: 'json_object' },
-          max_completion_tokens: 350,
+          max_completion_tokens: reasoning ? 2500 : 350,
         };
-        if (!/^(gpt-5|o\d)/.test(model)) body.temperature = 0.9;
-        const ctl = new AbortController();
-        const to = setTimeout(() => ctl.abort(), 30000);
-        const res = await fetch(`${this.cfg.baseUrl || 'https://api.openai.com/v1'}/chat/completions`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.cfg.apiKey}` },
-          body: JSON.stringify(body),
-          signal: ctl.signal,
-        }).finally(() => clearTimeout(to));
-        if (!res.ok) throw new Error(`OpenAI ${res.status}: ${(await res.text()).slice(0, 160)}`);
+        if (!reasoning) body.temperature = 0.9;
+        // les modèles à raisonnement : on essaie de raisonner le moins possible (moins cher, plus rapide)
+        const efforts = reasoning ? (this.effort !== undefined ? [this.effort] : ['minimal', 'low', null]) : [null];
+        let res, lastText = '';
+        for (let i = 0; i < efforts.length; i++) {
+          if (efforts[i]) body.reasoning_effort = efforts[i]; else delete body.reasoning_effort;
+          const ctl = new AbortController();
+          const to = setTimeout(() => ctl.abort(), 45000);
+          res = await fetch(`${this.cfg.baseUrl || 'https://api.openai.com/v1'}/chat/completions`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.cfg.apiKey}` },
+            body: JSON.stringify(body),
+            signal: ctl.signal,
+          }).finally(() => clearTimeout(to));
+          if (res.ok) { this.effort = efforts[i]; break; }
+          lastText = await res.text();
+          if (res.status === 400 && /reasoning|effort/i.test(lastText) && i < efforts.length - 1) continue;
+          throw new Error(`OpenAI ${res.status}: ${lastText.slice(0, 200)}`);
+        }
         const json = await res.json();
-        const decision = JSON.parse(json.choices?.[0]?.message?.content || '{}');
+        const content = json.choices?.[0]?.message?.content;
+        if (!content) throw new Error('réponse vide du modèle');
+        const decision = JSON.parse(content);
         const usage = { in: json.usage?.prompt_tokens || 0, out: json.usage?.completion_tokens || 0 };
         return { decision, usage };
       } catch (e) {
@@ -89,4 +101,20 @@ export function mockDecision(a, sim) {
   if (r < 0.8) { const o = pick(sim.agents.filter((x) => x !== a)); return { thought: 'Allons voir quelqu\'un.', action: 'talk', to: o.name, text: pick(['Bonjour !', 'Quoi de neuf au village ?', 'Tu as vu le temps ?']) }; }
   if (r < 0.9) return { thought: 'Un petit plaisir.', action: 'free', description: pick(['fredonne une chanson', 'regarde les nuages', 'ramasse des fleurs']), ticks: 2, mood: 3 };
   return { thought: 'Promenons-nous.', action: 'go', to: pick(['plaza', 'market', 'tavern', 'church', 'pond']) };
+}
+
+// ---------- modèles disponibles (détectés avec la clé) ----------
+export async function listModels(apiKey, baseUrl = 'https://api.openai.com/v1') {
+  const res = await fetch(`${baseUrl}/models`, { headers: { Authorization: `Bearer ${apiKey}` } });
+  if (!res.ok) throw new Error(`OpenAI ${res.status}`);
+  const ids = (await res.json()).data.map((m) => m.id)
+    .filter((id) => /^(gpt-|o\d)/.test(id) && !/(audio|realtime|image|tts|transcribe|search|embedding|moderation|instruct|codex|vision|preview|chat-latest|deep-research|-\d{4}-\d{2}-\d{2}$|-\d{4}$)/.test(id));
+  const rank = (id) => (/nano/.test(id) ? 0 : /mini/.test(id) ? 1 : 2) * 10 - (/gpt-5/.test(id) ? 3 : /gpt-4\.1/.test(id) ? 2 : /gpt-4o/.test(id) ? 1 : 0);
+  return ids.sort((x, y) => rank(x) - rank(y) || y.localeCompare(x));
+}
+// tarifs approximatifs en $ / million de tokens (entrée, sortie) : indicatif seulement
+export function guessPrice(model) {
+  if (/nano/.test(model)) return [0.1, 0.4];
+  if (/mini/.test(model)) return [0.3, 1.5];
+  return [1.5, 10];
 }

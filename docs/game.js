@@ -1,5 +1,5 @@
 import { Sim } from './engine/sim.js';
-import { createBrain } from './engine/brain.js';
+import { createBrain, listModels, guessPrice } from './engine/brain.js';
 import { buildWorld } from './engine/world.js';
 
 const TILE = 16;
@@ -74,61 +74,133 @@ function drawWell(c, x, y) {
 
 // ---------- bâtiments ----------
 const ROOFS = ['#b8483a', '#4a6a9a', '#c7773a', '#5a7a4a', '#8a5a9a'];
+let chimneys = [];
+function shingles(c, x, y, w, h, col) {
+  for (let r = 0; r < h; r += 4) {
+    R(c, x, y + r, w, 4, r % 8 ? shade(col, -14) : col);
+    for (let k = 0; k < w; k += 8) R(c, x + k + (r % 8 ? 4 : 0), y + r, 1, 4, shade(col, -30));
+  }
+  R(c, x, y, w, 2, shade(col, 30));
+}
+function windowAt(c, wx, wy, glass, trim, lit) {
+  R(c, wx, wy, 8, 8, trim); R(c, wx + 1, wy + 1, 6, 6, glass); R(c, wx + 3, wy + 1, 1, 6, trim); R(c, wx + 1, wy + 3, 6, 1, trim);
+  if (lit !== false) lights.push([wx + 1, wy + 1, 6, 6]);
+}
+function door(c, x, y, wide) {
+  const w = wide ? 14 : 12;
+  R(c, x, y, w, 14, '#3f2814'); R(c, x + 1, y + 1, w - 2, 13, '#6b4527'); R(c, x + w / 2, y + 1, 1, 13, '#3f2814'); R(c, x + w - 3, y + 8, 2, 2, '#e8c13a');
+}
+function chimney(c, x, y, col) { R(c, x, y, 7, 14, col); R(c, x - 1, y - 2, 9, 3, shade(col, -40)); chimneys.push([x + 3, y - 3]); }
+
 function drawBuilding(c, b, idx) {
   const px = b.x * TILE, py = b.y * TILE, w = b.w * TILE, h = b.h * TILE;
-  const wallH = TILE, roofH = h - wallH;
+  const wallH = TILE, roofH = h - wallH, wy0 = py + roofH;
+  const dx = (b.door.x - b.x) * TILE, cx = px + w / 2;
   R(c, px - 1, py + h, w + 2, 4, 'rgba(0,0,0,.22)');
-  let roof = ROOFS[idx % ROOFS.length], wall = '#eadcb8', trim = '#7a5a34';
-  if (b.kind === 'tavern') { roof = '#8a4a2a'; wall = '#d9c39a'; }
-  if (b.kind === 'bakery') { roof = '#cf8a3e'; wall = '#f0e2c4'; }
-  if (b.kind === 'forge') { roof = '#4d4d58'; wall = '#a9a9b3'; trim = '#55555e'; }
-  if (b.kind === 'church') { roof = '#5d6f94'; wall = '#cfd2da'; trim = '#6f7585'; }
-  if (b.kind === 'market') { wall = '#d8c08a'; }
-  // mur
-  R(c, px, py + roofH, w, wallH, wall);
-  R(c, px, py + roofH, w, 2, 'rgba(0,0,0,.18)');
-  for (let i = 0; i <= b.w; i++) R(c, px + i * TILE - (i === b.w ? 2 : 0), py + roofH, 2, wallH, trim);
-  R(c, px, py + h - 2, w, 2, trim);
-  // toit
-  if (b.kind === 'market') {
-    for (let i = 0; i < b.w * 2; i++) R(c, px + i * 8, py, 8, roofH, i % 2 ? '#f2eadb' : '#c8483a');
-    R(c, px, py + roofH - 3, w, 3, 'rgba(0,0,0,.2)');
-    for (let i = 0; i < b.w * 2; i++) R(c, px + i * 8, py + roofH, 8, 3, i % 2 ? '#e0d6c0' : '#a73a2e');
-    // étals
-    const cols = ['#d8453a', '#e8c13a', '#6ab04c', '#c9803a', '#9a6bd0', '#ece6d0'];
-    for (let i = 0; i < b.w; i++) { if (i === b.door.x - b.x) continue; R(c, px + i * TILE + 2, py + roofH + 6, 12, 7, '#8a5a2e'); R(c, px + i * TILE + 3, py + roofH + 4, 10, 3, cols[i % cols.length]); }
-  } else {
-    for (let r = 0; r < roofH; r += 4) {
-      R(c, px, py + r, w, 4, r % 8 ? shade(roof, -14) : roof);
-      for (let k = 0; k < w; k += 8) R(c, px + k + (r % 8 ? 4 : 0), py + r, 1, 4, shade(roof, -28));
-    }
-    R(c, px, py, w, 2, shade(roof, 30));
-    R(c, px - 2, py + roofH - 2, w + 4, 3, shade(roof, -40));
-  }
-  // détails par type
+  const brick = (col, line) => { R(c, px, wy0, w, wallH, col); for (let r = 0; r < 4; r++) { R(c, px, wy0 + r * 4 + 3, w, 1, line); for (let k = (r % 2) * 4; k < w; k += 8) R(c, px + k, wy0 + r * 4, 1, 4, line); } };
+
   if (b.kind === 'church') {
-    const cx = px + w / 2;
-    R(c, cx - 6, py - 2, 12, roofH - 2, '#cfd2da'); R(c, cx - 7, py - 6, 14, 4, '#5d6f94'); R(c, cx - 1, py - 14, 2, 9, '#e8d36a'); R(c, cx - 4, py - 11, 8, 2, '#e8d36a');
-    R(c, cx - 3, py + 4, 6, 8, '#2a3a6a');
+    brick('#cfd2da', '#aeb2c0');
+    shingles(c, px, py, w, roofH, '#55638a'); R(c, px - 2, wy0 - 2, w + 4, 3, '#33405f');
+    // croix sur la nef
+    R(c, px + w - 22, py - 4, 2, 11, '#e8d36a'); R(c, px + w - 25, py - 1, 8, 2, '#e8d36a');
+    // clocher
+    const tx = cx - 13, tw = 26, ty = py - 16;
+    R(c, tx, ty, tw, roofH + 16, '#d6d9e2'); R(c, tx, ty, 2, roofH + 16, '#b9bdcb'); R(c, tx + tw - 2, ty, 2, roofH + 16, '#9ea3b4');
+    for (let r = 0; r < roofH + 16; r += 4) R(c, tx, ty + r + 3, tw, 1, '#b9bdcb');
+    R(c, cx - 5, ty + 5, 10, 14, '#25304f'); R(c, cx - 4, ty + 3, 8, 3, '#25304f'); R(c, cx - 2, ty + 10, 4, 5, '#e8c13a');
+    R(c, cx - 4, ty + 24, 8, 8, '#8a93b0'); R(c, cx - 1, ty + 25, 2, 6, '#2a3a6a'); // oculus
+    for (let i = 0; i < 6; i++) R(c, tx - 2 + i * 1.5, ty - 3 * (i + 1) + 3, tw + 4 - i * 3, 3, i % 2 ? '#47557c' : '#55638a');
+    R(c, cx - 1, ty - 24, 2, 5, '#e8d36a'); R(c, cx - 3, ty - 22, 6, 2, '#e8d36a');
+    // vitraux et grande porte
+    const cols = ['#4a7fd0', '#d04a4a', '#e8c13a', '#4a7fd0'];
+    for (let i = 0, k = 0; i < b.w; i++) {
+      if (i * TILE === dx || (px + i * TILE + 8 > tx && px + i * TILE + 8 < tx + tw && false)) continue;
+      const wx = px + i * TILE + 5; R(c, wx, wy0 + 2, 6, 11, '#4a4f66'); R(c, wx + 1, wy0 + 3, 4, 9, cols[k++ % 4]); R(c, wx + 2, wy0 + 1, 2, 2, '#4a4f66'); lights.push([wx + 1, wy0 + 3, 4, 9]);
+    }
+    R(c, px + dx, wy0 - 2, 16, 18, '#33405f'); R(c, px + dx + 1, wy0 - 1, 14, 17, '#5a3a1e'); R(c, px + dx + 2, wy0 - 3, 12, 2, '#33405f'); R(c, px + dx + 7, wy0, 2, 16, '#3a2410'); R(c, px + dx + 5, wy0 + 8, 2, 2, '#e8c13a'); R(c, px + dx + 9, wy0 + 8, 2, 2, '#e8c13a');
+    R(c, px + dx - 4, py + h - 2, 24, 3, '#9ea3b4');
+    return;
   }
-  if (b.kind === 'bakery' || b.kind === 'forge') {
-    const cx = px + w - 12;
-    R(c, cx, py - 8, 6, 12, b.kind === 'forge' ? '#3a3a42' : '#a05a3a'); R(c, cx - 1, py - 9, 8, 2, '#222');
-    if (b.kind === 'forge') { R(c, cx + 1, py - 14, 4, 4, 'rgba(120,120,130,.6)'); }
+
+  if (b.kind === 'market') {
+    brick('#d8c08a', '#bfa56e');
+    for (let i = 0; i < b.w * 2; i++) R(c, px + i * 8, py, 8, roofH, i % 2 ? '#f2eadb' : '#c8483a');
+    for (let i = 0; i < b.w * 2; i++) { R(c, px + i * 8, wy0, 8, 4, i % 2 ? '#e0d6c0' : '#a73a2e'); R(c, px + i * 8 + 2, wy0 + 4, 4, 2, i % 2 ? '#e0d6c0' : '#a73a2e'); }
+    R(c, px, py, w, 2, '#8a2a20');
+    const prod = ['#d8453a', '#e8c13a', '#6ab04c', '#c9803a', '#9a6bd0', '#ece6d0', '#d8453a'];
+    for (let i = 0; i < b.w; i++) {
+      if (i * TILE === dx) continue;
+      R(c, px + i * TILE + 1, wy0 + 8, 14, 8, '#8a5a2e'); R(c, px + i * TILE + 1, wy0 + 8, 14, 1, '#6b4527');
+      for (let k = 0; k < 4; k++) R(c, px + i * TILE + 2 + k * 3, wy0 + 6, 3, 3, prod[(i + k) % 7]);
+    }
+    door(c, px + dx + 2, wy0 + 2, false);
+    // fanions
+    for (let i = 0; i < b.w; i += 2) { R(c, px + i * TILE + 6, py - 8, 1, 8, '#6b4527'); R(c, px + i * TILE + 7, py - 8, 6, 4, i % 4 ? '#e8c13a' : '#c8483a'); }
+    // caisses devant
+    for (const k of [-2, 2]) { R(c, px + dx + k * 16 + 2, py + h + 4, 12, 10, '#9a6a35'); R(c, px + dx + k * 16 + 2, py + h + 4, 12, 2, '#7a5224'); R(c, px + dx + k * 16 + 4, py + h + 2, 8, 3, '#6ab04c'); }
+    return;
   }
-  // fenêtres + porte
-  const dx = (b.door.x - b.x) * TILE;
-  for (let i = 0; i < b.w; i++) {
-    if (i * TILE === dx || b.kind === 'market') continue;
-    const wx = px + i * TILE + 4, wy = py + roofH + 4;
-    R(c, wx, wy, 8, 8, trim); R(c, wx + 1, wy + 1, 6, 6, '#9fd0f0'); R(c, wx + 3, wy + 1, 1, 6, trim); R(c, wx + 1, wy + 3, 6, 1, trim);
-    lights.push([wx + 1, wy + 1, 6, 6]);
+
+  if (b.kind === 'tavern') {
+    R(c, px, wy0, w, wallH, '#e0cba0');
+    shingles(c, px, py, w, roofH, '#6b3a22'); R(c, px - 2, wy0 - 2, w + 4, 3, '#3f2010');
+    for (let i = 0; i <= b.w; i++) R(c, px + i * TILE - (i === b.w ? 2 : 0), wy0, 2, wallH, '#4a2c14');
+    R(c, px, wy0, w, 2, '#4a2c14'); R(c, px, py + h - 2, w, 2, '#4a2c14');
+    for (let i = 0; i < b.w; i++) { if (i * TILE === dx) continue; for (let k = 0; k < 8; k++) R(c, px + i * TILE + 2 + k, wy0 + 2 + k, 2, 1, '#4a2c14'); }
+    chimney(c, px + 14, py - 8, '#8a4a3a');
+    for (let i = 0; i < b.w; i++) { if (i * TILE === dx || i * TILE === dx - TILE) continue; windowAt(c, px + i * TILE + 4, wy0 + 4, '#ffd36a', '#4a2c14'); R(c, px + i * TILE + 2, wy0 + 4, 2, 8, '#2f6b4a'); R(c, px + i * TILE + 12, wy0 + 4, 2, 8, '#2f6b4a'); }
+    door(c, px + dx + 1, wy0 + 2, true); R(c, px + dx - 1, wy0, 18, 2, '#4a2c14');
+    // grande enseigne suspendue
+    const sx = px + dx + 22; R(c, sx - 6, wy0 - 6, 8, 2, '#3a2a1a'); R(c, sx, wy0 - 4, 1, 3, '#3a2a1a'); R(c, sx + 10, wy0 - 4, 1, 3, '#3a2a1a');
+    R(c, sx - 3, wy0 - 2, 18, 14, '#5a3a1a'); R(c, sx - 2, wy0 - 1, 16, 12, '#c9803a');
+    R(c, sx + 2, wy0 + 3, 7, 7, '#f6d35a'); R(c, sx + 9, wy0 + 4, 3, 4, '#f6d35a'); R(c, sx + 2, wy0 + 1, 7, 3, '#fff');
+    // tonneaux + banc
+    for (const k of [1, 2]) { const bx = px + dx + k * 14 + 4; R(c, bx, py + h + 3, 11, 12, '#8a5a2e'); R(c, bx, py + h + 6, 11, 1, '#4a2c14'); R(c, bx, py + h + 11, 11, 1, '#4a2c14'); R(c, bx + 1, py + h + 3, 9, 2, '#a8723a'); }
+    R(c, px + dx - 22, py + h + 8, 18, 3, '#6b4527'); R(c, px + dx - 20, py + h + 11, 2, 4, '#4a2c14'); R(c, px + dx - 8, py + h + 11, 2, 4, '#4a2c14');
+    return;
   }
-  R(c, px + dx + 2, py + roofH + 2, 12, 14, '#4a2f18'); R(c, px + dx + 3, py + roofH + 3, 10, 13, '#6b4527'); R(c, px + dx + 11, py + roofH + 9, 2, 2, '#e8c13a');
-  // enseignes
-  if (b.kind === 'tavern') { R(c, px + dx + 14, py + roofH - 2, 2, 2, '#3a2a1a'); R(c, px + dx + 16, py + roofH - 2, 12, 12, '#5a3a1a'); R(c, px + dx + 19, py + roofH + 1, 6, 6, '#f0c040'); R(c, px + dx + 25, py + roofH + 2, 2, 4, '#f0c040'); R(c, px + dx + 19, py + roofH, 6, 2, '#fff'); }
-  if (b.kind === 'bakery') { R(c, px + dx + 14, py + roofH + 2, 10, 8, '#8a5a2e'); R(c, px + dx + 16, py + roofH + 4, 6, 4, '#e8b45a'); }
-  if (b.kind === 'forge') { R(c, px + dx + 14, py + roofH + 8, 10, 4, '#2a2a2f'); R(c, px + dx + 16, py + roofH + 6, 6, 3, '#2a2a2f'); R(c, px + dx - 12, py + roofH + 8, 8, 6, '#ff7a22'); R(c, px + dx - 10, py + roofH + 9, 4, 3, '#ffd24a'); }
+
+  if (b.kind === 'bakery') {
+    R(c, px, wy0, w, wallH, '#f0e2c4');
+    shingles(c, px, py, w, roofH, '#d08a3e'); R(c, px - 2, wy0 - 2, w + 4, 3, '#8a5a20');
+    for (let i = 0; i <= b.w; i++) R(c, px + i * TILE - (i === b.w ? 2 : 0), wy0, 2, wallH, '#b89a68');
+    R(c, px, py + h - 2, w, 2, '#b89a68');
+    chimney(c, px + w - 16, py - 8, '#a05a3a');
+    for (let i = 0; i < b.w; i++) { if (i * TILE === dx) continue; windowAt(c, px + i * TILE + 4, wy0 + 5, '#ffe9a8', '#8a5a20'); R(c, px + i * TILE + 5, wy0 + 9, 2, 3, '#c9803a'); R(c, px + i * TILE + 8, wy0 + 9, 2, 3, '#d99a4a'); }
+    door(c, px + dx + 2, wy0 + 2, false);
+    // auvent rayé
+    for (let i = 0; i < b.w * 2; i++) { R(c, px + i * 8, wy0, 8, 4, i % 2 ? '#fff' : '#d85a3a'); R(c, px + i * 8 + 2, wy0 + 4, 4, 2, i % 2 ? '#fff' : '#d85a3a'); }
+    // enseigne : miche de pain + sacs de farine
+    const sx = px + dx + 18; R(c, sx, wy0 + 2, 14, 10, '#8a5a2e'); R(c, sx + 2, wy0 + 4, 10, 6, '#e8b45a'); R(c, sx + 4, wy0 + 5, 1, 4, '#b8802e'); R(c, sx + 7, wy0 + 5, 1, 4, '#b8802e'); R(c, sx + 10, wy0 + 5, 1, 4, '#b8802e');
+    for (const k of [1, 2]) { const bx = px + dx + k * 11 + 6; R(c, bx, py + h + 4, 9, 11, '#f4efe0'); R(c, bx, py + h + 4, 9, 2, '#d8d0b8'); R(c, bx + 3, py + h + 8, 3, 2, '#a89a78'); }
+    return;
+  }
+
+  if (b.kind === 'forge') {
+    brick('#8e8e9a', '#6e6e7a');
+    shingles(c, px, py, w, roofH, '#464652'); R(c, px - 2, wy0 - 2, w + 4, 3, '#26262e');
+    chimney(c, px + w - 18, py - 12, '#34343c'); R(c, px + w - 17, py - 10, 5, 3, '#ff7a22');
+    // foyer ouvert
+    R(c, px + 4, wy0 + 2, 14, 13, '#26262e'); R(c, px + 5, wy0 + 4, 12, 11, '#ff7a22'); R(c, px + 7, wy0 + 7, 8, 8, '#ffd24a'); R(c, px + 9, wy0 + 10, 4, 5, '#fff3b0'); lights.push([px + 5, wy0 + 4, 12, 11]);
+    R(c, px + 2, wy0, 18, 3, '#34343c');
+    door(c, px + dx + 2, wy0 + 2, false);
+    for (let i = 0; i < b.w; i++) { if (i * TILE === dx || i === 0) continue; R(c, px + i * TILE + 6, wy0 + 3, 2, 6, '#55555f'); R(c, px + i * TILE + 4, wy0 + 3, 6, 2, '#55555f'); }
+    // enclume + bois empilé
+    const ax = px + dx + 18; R(c, ax, py + h + 5, 14, 4, '#2a2a30'); R(c, ax + 3, py + h + 9, 8, 4, '#2a2a30'); R(c, ax - 3, py + h + 5, 4, 2, '#2a2a30'); R(c, ax + 1, py + h + 5, 12, 1, '#6a6a76');
+    for (let r = 0; r < 3; r++) for (let k = 0; k < 3 - r; k++) { R(c, px + dx - 30 + k * 7 + r * 3, py + h + 12 - r * 4, 6, 4, '#8a5a2e'); R(c, px + dx - 29 + k * 7 + r * 3, py + h + 13 - r * 4, 2, 2, '#c9a066'); }
+    return;
+  }
+
+  // maison
+  let roof = ROOFS[idx % ROOFS.length];
+  R(c, px, wy0, w, wallH, '#eadcb8'); R(c, px, wy0, w, 2, 'rgba(0,0,0,.18)');
+  for (let i = 0; i <= b.w; i++) R(c, px + i * TILE - (i === b.w ? 2 : 0), wy0, 2, wallH, '#7a5a34');
+  R(c, px, py + h - 2, w, 2, '#7a5a34');
+  shingles(c, px, py, w, roofH, roof); R(c, px - 2, wy0 - 2, w + 4, 3, shade(roof, -40));
+  if (idx % 2 === 0) chimney(c, px + w - 12, py - 6, '#a06a4a');
+  for (let i = 0; i < b.w; i++) { if (i * TILE === dx) continue; windowAt(c, px + i * TILE + 4, wy0 + 4, '#9fd0f0', '#7a5a34'); }
+  door(c, px + dx + 2, wy0 + 2, false);
 }
 function shade(hex, d) {
   const n = parseInt(hex.slice(1), 16);
@@ -141,7 +213,7 @@ function renderBase() {
   base.width = world.W * TILE; base.height = world.H * TILE;
   const c = base.getContext('2d');
   const t = world.tiles;
-  lights = [];
+  lights = []; chimneys = [];
   for (let y = 0; y < world.H; y++)
     for (let x = 0; x < world.W; x++) {
       const k = t[y][x];
@@ -220,7 +292,7 @@ function resize() {
   canvas.width = Math.max(200, st.clientWidth); canvas.height = Math.max(200, st.clientHeight);
   canvas.style.width = canvas.width + 'px'; canvas.style.height = canvas.height + 'px';
   const fit = fitScale();
-  if (!zoomPref) zoomPref = fit >= 1.5 ? fit : 2.25;
+  if (!zoomPref) zoomPref = st.clientWidth >= 700 ? fit : 2.25;
   scale = Math.max(fit, Math.min(4, zoomPref));
   scale = Math.floor(scale * 8) / 8;
 }
@@ -234,7 +306,8 @@ function frame(tms) {
   ctx.fillStyle = '#0f0b08'; ctx.fillRect(0, 0, canvas.width, canvas.height);
   const U = TILE * scale, MW = world.W * U, MH = world.H * U;
   if (!frame.init) { frame.init = true; camX = 22.5 * U - canvas.width / 2; camY = 15 * U - canvas.height / 2; }
-  const sel = follow && selected && disp[selected];
+  const talking = state.agents.find((x) => x.bubble && x.state !== 'sleeping');
+  const sel = follow && disp[selected || (talking && talking.name)];
   if (sel) { camX += (sel.x * U + U / 2 - canvas.width / 2 - camX) * 0.12; camY += (sel.y * U + U / 2 - canvas.height / 2 - camY) * 0.12; }
   camX = MW <= canvas.width ? (MW - canvas.width) / 2 : Math.max(0, Math.min(MW - canvas.width, camX));
   camY = MH <= canvas.height ? (MH - canvas.height) / 2 : Math.max(0, Math.min(MH - canvas.height, camY));
@@ -263,6 +336,12 @@ function frame(tms) {
     const px = d.x * U, py = d.y * U;
     drawPerson(a, px, py, tms, a.state === 'sleeping', d.f, d.moving);
   }
+  // fumée des cheminées
+  for (const [sx, sy] of chimneys) for (let k = 0; k < 4; k++) {
+    const ph = ((tms / 1800) + k * 0.25 + hash(sx, sy) ) % 1;
+    const r = (2 + ph * 5) * scale / 2, x = (sx + Math.sin(ph * 6 + k) * 3 + ph * 6) * scale, y = (sy - ph * 22) * scale;
+    ctx.fillStyle = `rgba(235,235,240,${0.55 * (1 - ph)})`; ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
   // nuit
   if (night > 0) {
     ctx.fillStyle = `rgba(12,18,60,${0.55 * night})`; ctx.fillRect(0, 0, MW, MH);
@@ -275,7 +354,7 @@ function frame(tms) {
   ctx.font = `700 ${lf}px Georgia, serif`;
   for (const b of world.buildings) {
     if (b.kind === 'house') continue;
-    const label = b.label, cx = (b.x + b.w / 2) * U, cy = b.y * U - 6 * scale;
+    const label = b.label, cx = (b.x + b.w / 2 + (b.kind === 'church' ? -2.4 : 0)) * U, cy = b.y * U - 6 * scale;
     const w = ctx.measureText(label).width + 10;
     ctx.fillStyle = 'rgba(30,20,10,.65)'; ctx.fillRect(cx - w / 2, cy - lf / 2 - 2, w, lf + 4);
     ctx.fillStyle = '#f6e7c0'; ctx.fillText(label, cx, cy);
@@ -286,12 +365,20 @@ function frame(tms) {
     ctx.fillStyle = '#f6e7c0'; ctx.fillText(text, cx, cy);
   }
   // noms, indicateurs, bulles
+  const placed = [];
+  const order = [...list].sort((p, q) => (q.a.name === selected) - (p.a.name === selected));
+  const labelOK = new Set();
+  for (const { a, d } of order) {
+    const nf0 = Math.max(9, Math.min(12, scale * 4)); ctx.font = `600 ${nf0}px system-ui, sans-serif`;
+    const wdt = ctx.measureText(a.name).width + 4, lx = d.x * U + U / 2 - wdt / 2, ly = d.y * U + U - 1;
+    if (a.name === selected || !placed.some((r) => lx < r[0] + r[2] && lx + wdt > r[0] && ly < r[1] + r[3] && ly + nf0 + 2 > r[1])) { placed.push([lx, ly, wdt, nf0 + 2]); labelOK.add(a.name); }
+  }
   for (const { a, d } of list) {
     const cx = d.x * U + U / 2, top = d.y * U - 6 * scale, feet = d.y * U + U;
     const nf = Math.max(9, Math.min(12, scale * 4));
     ctx.font = `600 ${nf}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-    ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.8)'; ctx.strokeText(a.name, cx, feet - 1);
-    ctx.fillStyle = a.name === selected ? '#ffd966' : '#fff'; ctx.fillText(a.name, cx, feet - 1);
+    if (labelOK.has(a.name)) { ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.8)'; ctx.strokeText(a.name, cx, feet - 1);
+    ctx.fillStyle = a.name === selected ? '#ffd966' : '#fff'; ctx.fillText(a.name, cx, feet - 1); }
     if (a.name === selected) { ctx.strokeStyle = '#ffd966'; ctx.lineWidth = 2; ctx.strokeRect(d.x * U + 1, d.y * U - 5 * scale, U - 2, U + 5 * scale); }
     ctx.textAlign = 'left';
     if (a.thinking && !a.bubble) {
@@ -331,7 +418,11 @@ const bar = (v, col) => `<span class="bar"><i style="width:${v}%;background:${co
 const col = (v) => (v > 55 ? '#7fbf5a' : v > 28 ? '#e0a23a' : '#d4533f');
 function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 
-function select(name) { selected = name; follow = true; renderSide(); renderLog(true); }
+const isMobile = () => window.matchMedia('(max-width: 900px)').matches;
+function showTab(t) { document.body.dataset.tab = t; document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === t)); if (t === 'log') { const l = $('log'); l.scrollTop = l.scrollHeight; } }
+$('tabs').onclick = (e) => { const t = e.target.dataset.t; if (t) showTab(t); };
+showTab('list');
+function select(name) { selected = name; follow = true; if (name && isMobile()) showTab('detail'); renderSide(); renderLog(true); }
 let logItems = [];
 function renderLog(full) {
   const el = $('log'), only = $('onlySel').checked && selected;
@@ -390,12 +481,13 @@ function renderTop() {
   const w = $('warn');
   if (!state.live) { w.hidden = false; w.textContent = "Pas de clé OpenAI : les habitants utilisent un cerveau de secours (règles simples). Touche ⚙ pour saisir ta clé OpenAI."; }
   else if (state.paused && s.calls >= state.maxCalls) { w.hidden = false; w.innerHTML = `Limite d'appels atteinte (${state.maxCalls}). <button id="more">+500 appels et reprendre</button>`; $('more').onclick = () => { sim.maxCalls += 500; sim.paused = false; }; }
-  else if (state.lastError && s.errors) { w.hidden = false; w.textContent = 'Dernière erreur API : ' + state.lastError; }
+  else if (state.lastError && s.errors) { w.hidden = false; w.innerHTML = `Erreur OpenAI : ${esc(state.lastError.slice(0, 140))} <button id="fixset">⚙ Réglages</button>`; $('fixset').onclick = openSettings; }
   else w.hidden = true;
 }
 // ---------- moteur local ----------
 const LS = 'agentsociety.v1', LS_SAVE = 'agentsociety.save.v1';
-const cfg = Object.assign({ apiKey: '', model: 'gpt-4.1-nano', maxCalls: 2000, tickMs: 1500, priceIn: 0.1, priceOut: 0.4 }, (() => { try { return JSON.parse(localStorage.getItem(LS)) || {}; } catch { return {}; } })());
+const cfg = Object.assign({ apiKey: '', model: 'gpt-5-nano', maxCalls: 2000, tickMs: 1500 }, (() => { try { return JSON.parse(localStorage.getItem(LS)) || {}; } catch { return {}; } })());
+if (cfg.model === 'gpt-4.1-nano') cfg.model = 'gpt-5-nano'; // l'ancien défaut a été retiré par OpenAI
 const brain = createBrain({ apiKey: cfg.apiKey, model: cfg.model });
 let saved = null;
 try { saved = JSON.parse(localStorage.getItem(LS_SAVE)); } catch {}
@@ -414,7 +506,8 @@ function pull() {
   const s = sim.snapshot();
   s.events = sim.events.filter((e) => e.id > lastEv).slice(-120);
   s.live = brain.live; s.model = brain.live ? brain.model : 'mode secours (sans clé)';
-  s.cost = (sim.stats.tokensIn * cfg.priceIn + sim.stats.tokensOut * cfg.priceOut) / 1e6;
+  const [pi, po] = guessPrice(brain.model);
+  s.cost = (sim.stats.tokensIn * pi + sim.stats.tokensOut * po) / 1e6;
   return s;
 }
 let tick = 0;
@@ -434,22 +527,44 @@ $('speeds').onclick = (e) => { const s = Number(e.target.dataset.s); if (s) sim.
 
 // ---------- réglages ----------
 function openSettings() {
+  $('setStatus').textContent = '';
   $('setKey').value = cfg.apiKey; $('setModel').value = cfg.model; $('setMax').value = cfg.maxCalls; $('setTick').value = cfg.tickMs;
   $('settings').hidden = false;
 }
 $('btnSettings').onclick = openSettings;
 $('setClose').onclick = () => { $('settings').hidden = true; };
-$('setSave').onclick = () => {
-  cfg.apiKey = $('setKey').value.trim(); cfg.model = $('setModel').value.trim() || 'gpt-4.1-nano';
+async function detect(key) {
+  const st = $('setStatus'); st.textContent = 'Détection des modèles disponibles…';
+  try {
+    const ids = await listModels(key);
+    $('modelList').innerHTML = ids.map((i) => `<option value="${i}">`).join('');
+    st.textContent = ids.length ? `${ids.length} modèles trouvés. Les moins chers sont proposés en premier.` : 'Aucun modèle de chat trouvé.';
+    return ids;
+  } catch (e) { st.textContent = 'Clé refusée ou réseau indisponible (' + e.message + ').'; return null; }
+}
+$('setDetect').onclick = async () => {
+  const ids = await detect($('setKey').value.trim());
+  if (ids && ids.length && !ids.includes($('setModel').value.trim())) $('setModel').value = ids[0];
+};
+$('setSave').onclick = async () => {
+  const key = $('setKey').value.trim();
+  let model = $('setModel').value.trim() || 'gpt-5-nano';
+  if (key) {
+    const ids = await detect(key);
+    if (ids === null) return; // clé invalide : on reste dans les réglages
+    if (ids.length && !ids.includes(model)) { model = ids[0]; $('setStatus').textContent = `« ${$('setModel').value || '?'} » indisponible : ${model} choisi à la place.`; }
+  }
+  cfg.apiKey = key; cfg.model = model;
   cfg.maxCalls = Math.max(10, Number($('setMax').value) || 2000); cfg.tickMs = Math.max(200, Number($('setTick').value) || 1500);
   cfg.skipKey = !cfg.apiKey;
   localStorage.setItem(LS, JSON.stringify(cfg));
-  brain.cfg.apiKey = cfg.apiKey; brain.cfg.model = cfg.model; sim.maxCalls = cfg.maxCalls;
+  brain.cfg.apiKey = cfg.apiKey; brain.cfg.model = cfg.model; brain.effort = undefined; sim.maxCalls = cfg.maxCalls;
   sim.paused = false; sim.stats.errors = 0; sim.lastError = '';
   $('settings').hidden = true;
 };
 $('setNoKey').onclick = () => { cfg.skipKey = true; localStorage.setItem(LS, JSON.stringify(cfg)); sim.paused = false; $('settings').hidden = true; };
 $('btnReset').onclick = () => {
+  $('settings').hidden = true;
   if (!confirm('Effacer ce village et en recommencer un nouveau ?')) return;
   localStorage.removeItem(LS_SAVE); sim.fresh(); lastEv = 0; logItems = []; for (const k in disp) delete disp[k]; selected = null;
 };

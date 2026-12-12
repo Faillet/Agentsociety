@@ -14,7 +14,7 @@ la page (⚙), reste dans le stockage local et n'est envoyée qu'à api.openai.c
 - `npm run check` vérifie la carte et simule 3 jours sans API.
 
 ## Coût
-Modèle par défaut : `gpt-4.1-nano`. L'interface affiche appels, tokens et coût estimé.
+Modèle : détecté avec ta clé (le moins cher d’abord, ex. `gpt-5-nano`). L'interface affiche appels, tokens et coût estimé.
 Garde-fou « limite d'appels » (2000 par défaut) : pause automatique. Ordre de grandeur : ~0,0002 $ par décision.
 Conseil : crée une clé dédiée avec une limite de dépense basse chez OpenAI.
 

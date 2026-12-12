@@ -22,6 +22,7 @@
   </header>
   <div id="warn" class="warn" hidden></div>
   <main>
+    <nav id="tabs"><button data-t="list" class="on">Habitants</button><button data-t="detail">Fiche</button><button data-t="log">Journal</button><button data-t="market">Marché</button></nav>
     <section id="left">
       <div id="stage"><canvas id="map"></canvas><div id="zoom"><button id="zin">+</button><button id="zout">−</button></div></div>
       <div id="logwrap">
@@ -36,8 +37,7 @@
       <div id="list"></div>
       <div id="detail"></div>
       <div id="market"></div>
-      <button id="btnReset" class="danger">Nouveau village (efface la sauvegarde)</button>
-    </aside>
+          </aside>
   </main>
 </div>
 <div id="settings" class="modal" hidden>
@@ -45,12 +45,14 @@
     <h2>⚜ Réglages</h2>
     <p class="hint">Ta clé OpenAI reste <b>uniquement dans ce navigateur</b> (stockage local) et n'est envoyée qu'à api.openai.com. Le village tourne sur ton appareil.</p>
     <label>Clé OpenAI<input id="setKey" type="password" placeholder="sk-…" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-    <label>Modèle<input id="setModel" placeholder="gpt-4.1-nano" autocapitalize="off" spellcheck="false"></label>
+    <label>Modèle<input id="setModel" list="modelList" placeholder="gpt-5-nano" autocapitalize="off" spellcheck="false"></label><datalist id="modelList"></datalist>
+    <div class="btns" style="margin-top:6px"><button id="setDetect">Détecter les modèles disponibles</button></div><p class="hint" id="setStatus"></p>
     <div class="two">
       <label>Limite d'appels<input id="setMax" type="number" inputmode="numeric"></label>
       <label>ms par tick (x1)<input id="setTick" type="number" inputmode="numeric"></label>
     </div>
     <div class="btns"><button id="setSave" class="on">Enregistrer et lancer</button><button id="setNoKey">Sans clé (mode secours)</button><button id="setClose">Fermer</button></div>
+    <div class="btns"><button id="btnReset" class="danger">Nouveau village (efface la sauvegarde)</button></div>
     <p class="hint">Conseil : crée une clé dédiée avec une limite de dépense basse dans ton compte OpenAI.</p>
   </div>
 </div>

@@ -244,6 +244,10 @@ export class Sim {
       if (usage) { this.stats.calls++; this.stats.tokensIn += usage.in; this.stats.tokensOut += usage.out; }
       if (fallback) this.stats.fallbacks++;
       if (error) { this.stats.errors++; this.lastError = String(error).slice(0, 200); }
+      if (error && /OpenAI (400|401|403|404)/.test(error) && !this.paused) {
+        this.paused = true;
+        this.log('Le modèle OpenAI a refusé la requête (clé ou modèle invalide) : simulation en pause. Ouvre ⚙ pour corriger.', 'alert');
+      }
       if (a.state === 'idle' && a.collapsed === 0) {
         a.thought = String(decision.thought || '').slice(0, 220);
         if (decision.goal) a.goal = String(decision.goal).slice(0, 160);

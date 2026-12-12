@@ -66,10 +66,30 @@ ul.mem { margin: 0; padding-left: 16px; color: #d8c9a2; font-size: 12px; }
 .card .btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; } .card .btns button { padding: 9px 12px; }
 .hint { color: var(--dim); font-size: 12px; margin: 6px 0; }
 #btnSettings { font-size: 15px; }
+#tabs { display: none; }
+.warn button { margin-left: 8px; }
 @media (max-width: 900px) {
-  html, body { height: auto; } #app { height: auto; min-height: 100vh; }
-  main { flex-direction: column; } #stage { flex: none; height: 56vh; touch-action: none; }
-  #side { width: 100%; border-left: 0; border-top: 2px solid var(--line); overflow: visible; }
-  #logwrap { height: 220px; } .stats { margin-left: 0; width: 100%; } #top { gap: 10px; padding-top: max(8px, env(safe-area-inset-top)); }
-  canvas { touch-action: none; }
+  html, body { height: 100%; overflow: hidden; }
+  #app { height: 100dvh; min-height: 0; }
+  #top { gap: 6px 10px; padding: max(6px, env(safe-area-inset-top)) 10px 6px; }
+  .brand { font-size: 16px; } .clock { font-size: 13px; padding: 2px 8px; }
+  .controls { flex-wrap: wrap; gap: 4px; } .controls button { padding: 5px 9px; }
+  .stats { margin-left: 0; width: 100%; font-size: 11px; gap: 4px 12px; } .stats span:first-child { display: none; }
+  .warn { padding: 5px 10px; font-size: 12px; }
+  main { flex-direction: column; min-height: 0; }
+  #left, #side { display: contents; }
+  #stage { order: 1; flex: 0 0 42dvh; touch-action: none; min-height: 0; }
+  #tabs { order: 2; display: flex; background: var(--panel); border-top: 2px solid var(--line); border-bottom: 1px solid #3d2f1c; }
+  #tabs button { flex: 1; border: 0; border-radius: 0; background: transparent; padding: 10px 2px; font-size: 13px; color: var(--dim); }
+  #tabs button.on { color: var(--gold); box-shadow: inset 0 -3px 0 var(--gold); background: #33281c; }
+  #list, #detail, #market, #logwrap { order: 3; display: none; flex: 1; min-height: 0; overflow-y: auto; margin: 0; border-radius: 0; border: 0; background: var(--panel); padding: 10px; width: auto; height: auto; }
+  body[data-tab="list"] #list { display: grid; align-content: start; }
+  body[data-tab="detail"] #detail { display: block; }
+  body[data-tab="market"] #market { display: block; }
+  body[data-tab="log"] #logwrap { display: flex; flex-direction: column; padding: 0; }
+  #log { font-size: 14px; }
+  #side { padding: 0; }
+  .row { padding: 9px 10px; } .row .nm { font-size: 15px; }
+  .chip { font-size: 13px; padding: 3px 9px; }
+  .bar { width: 40px; height: 7px; }
 }
