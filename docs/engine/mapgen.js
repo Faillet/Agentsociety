@@ -47,6 +47,11 @@ export function generate(seed = SEED) {
     const g = Math.exp(-(((x - 19) / 8) ** 2 + ((y - 25) / 6) ** 2));
     fert[y][x] = Math.min(1, fbm(x / 7, y / 7, seed + 3) * 0.9 + g * 0.5 - 0.1);
   }
+  // anneau montagneux : le monde est fermé de tous côtés
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const d = Math.min(x, y, W - 1 - x, H - 1 - y);
+    if (d < 2.5 + 2.2 * fbm(x / 4, y / 4, seed + 6)) tiles[y][x] = T.ROCK;
+  }
   // clairière du camp
   const inCamp = (x, y, r) => (x - CAMP.x) ** 2 + (y - CAMP.y) ** 2 <= r * r;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (inCamp(x, y, 5.5) && tiles[y][x] !== T.WATER) tiles[y][x] = T.GRASS;
@@ -64,13 +69,22 @@ export function generate(seed = SEED) {
     const p = forest ? 0.62 : (fert[y][x] < 0.4 ? 0.05 : 0.015);
     if (hash2(x, y, seed + 11) < p) add('tree', x, y, { amt: 4, max: 4, pine: y < 17 || x > 46 || hash2(x, y, 3) < 0.25, sway: rnd() * 6.28 });
   }
-  // rochers : près des montagnes + quelques-uns à portée du camp
+  // gisements : des zones propices au pied des montagnes (pierre, charbon, fer, argent, or)
   const nearRock = (x, y, r) => { for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) { const a = x + i, b = y + j; if (a >= 0 && b >= 0 && a < W && b < H && tiles[b][a] === T.ROCK) return true; } return false; };
-  for (let y = 2; y < 20; y++) for (let x = 1; x < W - 1; x++) if (free(x, y) && nearRock(x, y, 2) && hash2(x, y, seed + 13) < 0.2) add('rock', x, y, { amt: 8, max: 8 });
+  const cluster = (type, x0, y0, x1, y1, count, amt, tag) => {
+    const cand = [];
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (free(x, y) && nearRock(x, y, 2)) cand.push([x, y, hash2(x, y, seed + type.length * 31)]);
+    cand.sort((a, b) => a[2] - b[2]);
+    const chosen = [];
+    for (const [x, y] of cand) { if (chosen.length >= count) break; if (chosen.some(([a, b]) => Math.abs(a - x) + Math.abs(b - y) < 2)) continue; chosen.push([x, y]); add(type, x, y, { amt, max: amt, zone: tag }); }
+  };
+  // quelques rochers à portée du camp
   for (const [dx, dy] of [[6, -5], [-7, -6], [8, 4], [-9, 2], [2, -9]]) { let x = CAMP.x + dx, y = CAMP.y + dy; for (let k = 0; k < 8 && !free(x, y); k++) x++; if (free(x, y)) add('rock', x, y, { amt: 8, max: 8 }); }
-  // minerai de fer : de l'autre côté de la rivière
-  let ores = 0;
-  for (let y = 4; y < 22 && ores < 6; y++) for (let x = 40; x < W - 2 && ores < 6; x++) if (free(x, y) && nearRock(x, y, 2) && hash2(x, y, seed + 17) < 0.16) { add('ore', x, y, { amt: 6, max: 6 }); ores++; }
+  cluster('rock', 3, 4, 30, 16, 9, 10, 'Carrière');
+  cluster('coal', 17, 3, 33, 16, 5, 8, 'Veine de charbon');
+  cluster('iron', 3, 3, 14, 18, 5, 7, 'Gisement de fer');
+  cluster('silver', 38, 3, 54, 16, 4, 6, "Filon d'argent");
+  cluster('gold', 46, 3, 60, 24, 3, 5, "Filon d'or");
   // buissons de baies
   for (const [dx, dy] of [[-4, -5], [-6, 3], [5, 6], [8, -4], [-8, -2], [3, 8], [-2, -9], [10, 3]]) { let x = CAMP.x + dx, y = CAMP.y + dy; for (let k = 0; k < 6 && !free(x, y); k++) y++; if (free(x, y)) add('bush', x, y, { amt: 4, max: 4 }); }
   for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) if (free(x, y) && !inCamp(x, y, 6) && fert[y][x] > 0.5 && hash2(x, y, seed + 19) < 0.012) add('bush', x, y, { amt: 4, max: 4 });
