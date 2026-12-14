@@ -1,2 +1,12 @@
-{ "name": "agent-society", "version": "0.2.0", "type": "module", "private": true,
-  "scripts": { "start": "node scripts/serve.js", "check": "node scripts/simtest.mjs 3" } }
+{
+  "name": "agent-society",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node scripts/serve.js",
+    "check": "node scripts/simtest.mjs 3",
+    "check:campaign": "node scripts/campaign.mjs",
+    "test": "npm run check:campaign"
+  }
+}
